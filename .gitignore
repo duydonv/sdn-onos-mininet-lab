@@ -1,0 +1,8 @@
+__pycache__/
+*.py[cod]
+.venv/
+*.pcap
+*.pcapng
+docs/env_check.txt
+PROJECT_HANDOFF_SDN_ONOS.md
+

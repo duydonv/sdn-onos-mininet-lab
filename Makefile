@@ -1,0 +1,56 @@
+.PHONY: help up-mininet up down status check wait-onos test-mn test-onos mn-onos mn-shell mn-clean onos-logs onos-cli
+
+help:
+	@echo "Các lệnh hay dùng:"
+	@echo "  make up-mininet  - Build & chạy riêng container Mininet (dùng cho mốc 1)"
+	@echo "  make up          - Build & chạy toàn bộ lab (ONOS + Mininet)"
+	@echo "  make wait-onos   - Chờ ONOS khởi động xong và xác nhận các app đã ACTIVE"
+	@echo "  make test-onos   - Kiểm tra nhanh Mininet (tree,2,2) nối ONOS + pingall"
+	@echo "  make mn-onos     - Mở Mininet tương tác nối ONOS (để xem GUI ONOS trực tiếp)"
+	@echo "  make down        - Dừng và dọn các container"
+	@echo "  make status      - Xem trạng thái container"
+	@echo "  make check       - Chạy kiểm tra môi trường (./scripts/check_env.sh)"
+	@echo "  make test-mn     - Chạy 'mn --test pingall' độc lập trong container Mininet"
+	@echo "  make mn-shell    - Mở bash trong container Mininet"
+	@echo "  make mn-clean    - Chạy 'mn -c' trong container Mininet"
+	@echo "  make onos-logs   - Xem log khởi động của ONOS"
+	@echo "  make onos-cli    - Mở ONOS CLI qua SSH (mật khẩu mặc định: rocks)"
+
+up-mininet:
+	docker compose up -d --build mininet
+
+up:
+	docker compose up -d --build
+
+wait-onos:
+	./scripts/wait_onos.sh
+
+test-onos:
+	./scripts/test_onos_connection.sh
+
+mn-onos:
+	docker compose exec mininet mn --controller remote,ip=127.0.0.1,port=6653 --switch ovs,protocols=OpenFlow13 --topo tree,depth=2,fanout=2
+
+down:
+	docker compose down
+
+status:
+	docker compose ps
+
+check:
+	./scripts/check_env.sh
+
+test-mn:
+	docker compose exec mininet mn --test pingall
+
+mn-shell:
+	docker compose exec mininet bash
+
+mn-clean:
+	docker compose exec mininet mn -c
+
+onos-logs:
+	docker compose logs -f onos
+
+onos-cli:
+	ssh -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null -p 8101 onos@127.0.0.1
