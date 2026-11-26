@@ -92,6 +92,20 @@
    - **Chồng lấn ưu tiên (`DROP 50000` > `Policy 40000`):** bật song song chặn `h2→h3` và `h1→h3:80` khi Policy đang chạy ⇒ cả 2 bị chặn 100%, trong khi `h1→h3` (ICMP, `25.0 ms` trên `s2`) và `h2→h4` (`164.7 ms` trên `s3`) vẫn bình thường; `unblock all` khôi phục ngay.
    - Đã xuất bảng số liệu báo cáo tại `docs/evidence/policy_measurements.md`.
 
+### Mốc 6 (xong 26/11/2026 — Code freeze)
+1. **Tự chuyển dự phòng liền mạch (`FailoverWatcher` trong `app/policy_engine.py` & `sdnctl.py failover check/watch`):**
+   - Giám sát sức khỏe 4 cặp link lõi qua `GET /onos/v1/links` (chu kỳ `1.0s`), đọc nhánh thực tế đang áp từ ONOS (`s1`), dùng chiến lược **make-before-break** tự chuyển luồng ưu tiên sang nhánh dự phòng khi đứt link và tự khôi phục khi link lên lại.
+   - Kiểm chứng tự động (`make test-failover`, lưu bảng số liệu tại `docs/evidence/failover_measurements.md`):
+     - Trước đứt link (`s2`): 7 gói `h1→h3`, avg RTT **24.69 ms**.
+     - Sau `link s1 s2 down`: tự chuyển sang dự phòng `s3` sau **0.67 s** (chỉ rớt **1 gói** trên luồng `0.5s/gói`), avg RTT **165.0 ms**.
+     - Sau `link s1 s2 up`: tự khôi phục về `s2` sau **1.43 s** (bao gồm thời gian LLDP học lại 2 chiều), avg RTT **24.69 ms**.
+2. **Giao diện Web điều khiển trực quan (`app/web_ui.py` + `app/static/index.html`, chạy qua `make ui`):**
+   - Thuần thư viện chuẩn Python (`ThreadingHTTPServer`), bind duy nhất `http://127.0.0.1:5000`, mở song song với ONOS Web GUI (`http://localhost:8181/onos/ui`).
+   - Gồm: sơ đồ hình thoi SVG cập nhật trạng thái xanh/đỏ trực tiếp, nút bấm Policy & công tắc Failover Watcher, preset & form Chặn/Gỡ chặn luồng, bảng bằng chứng Flow Counters (`s2` vs `s3`), và Event Log theo thời gian thực. Đã kiểm chứng E2E 100% toàn bộ API.
+3. **Bắt gói OpenFlow 1.3 cho Wireshark (`scripts/capture_openflow.sh` / `make capture-of` + `docs/evidence/wireshark_guide.md`):**
+   - Tự động bắt trên `lo` (`tcp port 6653`) ra `docs/evidence/openflow_demo.pcap` (200 KB, gitignored).
+   - Xác nhận bằng `tshark` đủ toàn bộ bản tin cần minh họa báo cáo: `8` `OFPT_HELLO`, `4` `OFPT_FEATURES_REPLY`, `118` `OFPT_PACKET_IN`, `14` `OFPT_PORT_STATUS`, `156` `OFPT_FLOW_MOD` (gồm `priority=10`, `40000` Policy, `50000` Block `DROP`).
+
 ## Lỗi gặp phải / hạn chế
 
 | Ngày | Hiện tượng | Nguyên nhân | Cách xử lý |
@@ -104,3 +118,4 @@
 | 26/11/2026 | Dưới `org.onosproject.fwd` mặc định, cả `h1→h3` lẫn `h2→h4` đều bị dồn sang nhánh chậm `s3` (`164.2 ms`, `7.39 Mbps`), bỏ phí nhánh nhanh `s2` (`50 Mbps`, `5 ms`) | `fwd` chỉ chọn đường ngắn nhất theo số chặng (hop count bằng nhau = 2 hop), không xét băng thông/độ trễ hay loại dịch vụ | Hạn chế cố hữu của chuyển tiếp reactive cơ bản — động lực trực tiếp cho ứng dụng Policy Routing (Mốc 5) |
 | 26/11/2026 | Mininet `TCLink` in cảnh báo `Warning: sch_htb: quantum of class 50001 is big` trên các link ≥ 50 Mbps | Mininet mặc định đặt `r2q=10` khi khởi tạo `tc htb`, làm `quantum` vượt ngưỡng khuyến nghị của kernel | Cảnh báo vô hại (băng thông/độ trễ vẫn áp đúng `htb + netem`); giữ cấu hình chuẩn và cung cấp cờ `--no-tc` khi cần chạy gọn |
 | 26/11/2026 | Khi đọc lại flow `DROP` từ ONOS 2.7.0 (`GET /onos/v1/flows`), trường `treatment.instructions` trả về `[{"type": "NOACTION"}]` thay vì mảng rỗng `[]` | ONOS tuần tự hóa `emptyTreatment()` thành instruction giả `NOACTION` trong JSON REST | Cập nhật `format_treatment()` trong `app/onos_client.py` ánh xạ cả mảng rỗng lẫn `NOACTION` thành nhãn `DROP` |
+| 26/11/2026 | Thời gian hội tụ Failover qua Northbound REST polling đạt mức giây (`0.67s` khi đứt link, `1.43s` khi khôi phục), rớt 1 gói tin | Chu kỳ poll REST (`1.0s`) cộng độ trễ LLDP phát hiện lại link khi `up` | Chấp nhận được cho demo và dễ triển khai bằng Python; ngoài thực tế cần native Java app bắt `LinkEvent` hoặc OpenFlow `FAST_FAILOVER` Group Table (< 50 ms) |

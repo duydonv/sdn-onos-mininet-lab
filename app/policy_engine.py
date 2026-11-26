@@ -13,7 +13,11 @@ Quy ước đồng bộ với topo/diamond_topo.py:
 from __future__ import annotations
 
 import ipaddress
-from typing import Any
+import threading
+import time
+from collections import deque
+from datetime import datetime
+from typing import Any, Callable
 
 from app.onos_client import (
     ONOSClient,
@@ -81,6 +85,26 @@ BRANCH_PORTS = {
     },
 }
 
+# 4 cặp liên kết song công giữa switch biên và switch lõi (khớp tuyệt đối với topo/diamond_topo.py)
+BRANCH_REQUIRED_LINKS = {
+    "s1-s2": {
+        (SWITCH_ID["s1"], "3", SWITCH_ID["s2"], "1"),
+        (SWITCH_ID["s2"], "1", SWITCH_ID["s1"], "3"),
+    },
+    "s2-s4": {
+        (SWITCH_ID["s2"], "2", SWITCH_ID["s4"], "3"),
+        (SWITCH_ID["s4"], "3", SWITCH_ID["s2"], "2"),
+    },
+    "s1-s3": {
+        (SWITCH_ID["s1"], "4", SWITCH_ID["s3"], "1"),
+        (SWITCH_ID["s3"], "1", SWITCH_ID["s1"], "4"),
+    },
+    "s3-s4": {
+        (SWITCH_ID["s3"], "2", SWITCH_ID["s4"], "4"),
+        (SWITCH_ID["s4"], "4", SWITCH_ID["s3"], "2"),
+    },
+}
+
 # Bộ chính sách định tuyến chuẩn (không chồng lấn, kết hợp cả L3 nhóm người dùng & L4 dịch vụ)
 DEFAULT_POLICIES: list[dict[str, Any]] = [
     # 1. Nhóm nhân viên (h1) + dịch vụ nhạy trễ (HTTP:80, ICMP) -> nhánh nhanh (s2)
@@ -127,6 +151,45 @@ def resolve_switch_id(switch: str) -> str:
     raise ValueError(f"Switch không hợp lệ: '{switch}' (dùng s1..s4 hoặc of:...)")
 
 
+INACTIVE_FLOW_STATES = {"PENDING_REMOVE", "REMOVED", "FAILED"}
+
+
+def _is_active_flow(flow: dict[str, Any]) -> bool:
+    """Bỏ qua các flow đang chờ xóa (PENDING_REMOVE) hoặc lỗi để tránh đọc trạng thái bóng."""
+    return str(flow.get("state", "ADDED")).upper() not in INACTIVE_FLOW_STATES
+
+
+def _flow_signature(flow: dict[str, Any]) -> tuple[Any, ...]:
+    """
+    Chữ ký chuẩn hóa (deviceId, priority, criteria, action) để so sánh flow mong muốn
+    với flow đang có trên ONOS, tránh gửi đè các flow không đổi làm reset bộ đếm OVS.
+    """
+    dev_id = str(flow.get("deviceId", ""))
+    prio = int(flow.get("priority", 0))
+    norm_criteria: list[tuple[str, Any]] = []
+    for c in (flow.get("selector") or {}).get("criteria", []):
+        ctype = str(c.get("type", ""))
+        if ctype == "ETH_TYPE":
+            raw_eth = str(c.get("ethType", "0"))
+            val = int(raw_eth, 16) if raw_eth.lower().startswith("0x") else int(raw_eth)
+            norm_criteria.append((ctype, val))
+        elif ctype in ("IPV4_SRC", "IPV4_DST"):
+            norm_criteria.append((ctype, str(c.get("ip", ""))))
+        elif ctype == "IP_PROTO":
+            norm_criteria.append((ctype, int(c.get("protocol", 0))))
+        elif ctype in ("TCP_SRC", "TCP_DST"):
+            norm_criteria.append((ctype, int(c.get("tcpPort", 0))))
+        elif ctype in ("UDP_SRC", "UDP_DST"):
+            norm_criteria.append((ctype, int(c.get("udpPort", 0))))
+        elif ctype == "IN_PORT":
+            norm_criteria.append((ctype, str(c.get("port", ""))))
+        else:
+            norm_criteria.append((ctype, str(sorted(c.items()))))
+    norm_criteria.sort()
+    action = format_treatment(flow.get("treatment") or {})
+    return (dev_id, prio, tuple(norm_criteria), action)
+
+
 class PolicyEngine:
     """Lõi điều khiển chính sách SDN gọi ONOSClient."""
 
@@ -135,12 +198,22 @@ class PolicyEngine:
 
     # ── Trạng thái tổng quan ────────────────────────────────────────────────
 
-    def get_status(self) -> dict[str, Any]:
-        devices = self.client.get_devices()
-        links = self.client.get_links()
-        hosts = self.client.get_hosts()
-        block_flows = self.client.get_flows_by_app(APP_ID_BLOCK)
-        policy_flows = self.client.get_flows_by_app(APP_ID_POLICY)
+    def get_status(
+        self,
+        *,
+        devices: list[dict[str, Any]] | None = None,
+        links: list[dict[str, Any]] | None = None,
+        hosts: list[dict[str, Any]] | None = None,
+        block_flows: list[dict[str, Any]] | None = None,
+        policy_flows: list[dict[str, Any]] | None = None,
+    ) -> dict[str, Any]:
+        devices = self.client.get_devices() if devices is None else devices
+        links = self.client.get_links() if links is None else links
+        hosts = self.client.get_hosts() if hosts is None else hosts
+        raw_blocks = self.client.get_flows_by_app(APP_ID_BLOCK) if block_flows is None else block_flows
+        raw_policies = self.client.get_flows_by_app(APP_ID_POLICY) if policy_flows is None else policy_flows
+        active_blocks = [f for f in raw_blocks if _is_active_flow(f)]
+        active_policies = [f for f in raw_policies if _is_active_flow(f)]
 
         return {
             "onos_url": self.client.base_url,
@@ -171,8 +244,8 @@ class PolicyEngine:
                 ],
                 key=lambda item: item["ip"],
             ),
-            "block_flow_count": len(block_flows),
-            "policy_flow_count": len(policy_flows),
+            "block_flow_count": len(active_blocks),
+            "policy_flow_count": len(active_policies),
         }
 
     def find_edge_switch_for_ip(self, ip: str) -> str:
@@ -197,12 +270,13 @@ class PolicyEngine:
 
     # ── Chặn / Gỡ chặn luồng (Mốc 4) ───────────────────────────────────────
 
-    def list_blocks(self) -> list[dict[str, Any]]:
+    def list_blocks(self, *, flows: list[dict[str, Any]] | None = None) -> list[dict[str, Any]]:
         """Liệt kê tất cả luật chặn (appId=org.sdnlab.block) kèm bộ đếm gói tin bị DROP."""
-        flows = self.client.get_flows_by_app(APP_ID_BLOCK)
+        raw_flows = self.client.get_flows_by_app(APP_ID_BLOCK) if flows is None else flows
+        active_flows = [f for f in raw_flows if _is_active_flow(f)]
         result: list[dict[str, Any]] = []
         for idx, f in enumerate(
-            sorted(flows, key=lambda x: (x.get("deviceId", ""), x.get("id", ""))),
+            sorted(active_flows, key=lambda x: (x.get("deviceId", ""), x.get("id", ""))),
             start=1,
         ):
             dev_id = f.get("deviceId", "")
@@ -394,8 +468,11 @@ class PolicyEngine:
         if fast_branch not in BRANCH_PORTS or slow_branch not in BRANCH_PORTS:
             raise ValueError("fast_branch và slow_branch phải là 's2' hoặc 's3'")
 
-        existing = self.client.get_flows_by_app(APP_ID_POLICY)
-        old_pairs = {(f.get("deviceId", ""), str(f.get("id", ""))) for f in existing}
+        existing = [f for f in self.client.get_flows_by_app(APP_ID_POLICY) if _is_active_flow(f)]
+        existing_by_sig: dict[tuple[Any, ...], tuple[str, str]] = {}
+        for f in existing:
+            sig = _flow_signature(f)
+            existing_by_sig[sig] = (str(f.get("deviceId", "")), str(f.get("id", "")))
 
         flows_to_install: list[dict[str, Any]] = []
         policy_summary: list[dict[str, Any]] = []
@@ -424,10 +501,22 @@ class PolicyEngine:
                 }
             )
 
-        created = self.client.add_flows(flows_to_install, app_id=APP_ID_POLICY)
+        # Chỉ đẩy các flow thực sự mới hoặc đổi cổng ra; giữ nguyên các flow không đổi để bảo toàn counter OVS
+        kept_pairs: set[tuple[str, str]] = set()
+        flows_delta: list[dict[str, Any]] = []
+        for flow in flows_to_install:
+            sig = _flow_signature(flow)
+            if sig in existing_by_sig:
+                kept_pairs.add(existing_by_sig[sig])
+            else:
+                flows_delta.append(flow)
+
+        created = self.client.add_flows(flows_delta, app_id=APP_ID_POLICY)
         new_pairs = {(item.get("deviceId", ""), str(item.get("flowId", ""))) for item in created}
 
-        obsolete_pairs = old_pairs - new_pairs
+        all_old_pairs = {(str(f.get("deviceId", "")), str(f.get("id", ""))) for f in existing}
+        active_pairs = kept_pairs | new_pairs
+        obsolete_pairs = all_old_pairs - active_pairs
         for dev_id, flow_id in sorted(obsolete_pairs):
             if dev_id and flow_id:
                 self.client.delete_flow(dev_id, flow_id)
@@ -437,14 +526,16 @@ class PolicyEngine:
             "priority": priority,
             "fast_branch": fast_branch,
             "slow_branch": slow_branch,
-            "installed_flows": len(created),
+            "installed_flows": len(flows_to_install),
+            "added_or_updated": len(created),
+            "kept_unchanged": len(kept_pairs),
             "removed_obsolete": len(obsolete_pairs),
             "policies": policy_summary,
         }
 
     def list_policies(self, switch: str | None = None) -> list[dict[str, Any]]:
         """Liệt kê toàn bộ flow Policy Routing đang hoạt động (appId=org.sdnlab.policy)."""
-        flows = self.client.get_flows_by_app(APP_ID_POLICY)
+        flows = [f for f in self.client.get_flows_by_app(APP_ID_POLICY) if _is_active_flow(f)]
         target_dev = resolve_switch_id(switch) if switch else None
 
         result: list[dict[str, Any]] = []
@@ -479,11 +570,11 @@ class PolicyEngine:
 
     def clear_policy(self) -> int:
         """Gỡ toàn bộ flow Policy Routing (trả về chuyển tiếp mặc định fwd)."""
-        count = len(self.client.get_flows_by_app(APP_ID_POLICY))
+        count = sum(1 for f in self.client.get_flows_by_app(APP_ID_POLICY) if _is_active_flow(f))
         self.client.delete_flows_by_app(APP_ID_POLICY)
         return count
 
-    def get_evidence(self) -> dict[str, Any]:
+    def get_evidence(self, *, all_flows: list[dict[str, Any]] | None = None) -> dict[str, Any]:
         """
         Thu thập bằng chứng định tuyến trực tiếp từ bộ đếm flow trên 2 switch lõi s2 và s3.
         Gồm cả flow của org.sdnlab.policy lẫn flow nền org.onosproject.fwd để so sánh trước/sau.
@@ -491,14 +582,21 @@ class PolicyEngine:
         branches: dict[str, dict[str, Any]] = {}
         for sw_name in ("s2", "s3"):
             dev_id = SWITCH_ID[sw_name]
-            all_flows = self.client.get_flows(dev_id)
+            sw_flows = (
+                self.client.get_flows(dev_id)
+                if all_flows is None
+                else [f for f in all_flows if f.get("deviceId") == dev_id]
+            )
 
             policy_items: list[dict[str, Any]] = []
+            fwd_items: list[dict[str, Any]] = []
             fwd_packets = 0
             fwd_bytes = 0
             fwd_flows = 0
 
-            for f in all_flows:
+            for f in sw_flows:
+                if not _is_active_flow(f):
+                    continue
                 app_id = f.get("appId", "")
                 pkts = int(f.get("packets", 0))
                 b = int(f.get("bytes", 0))
@@ -518,8 +616,27 @@ class PolicyEngine:
                     fwd_flows += 1
                     fwd_packets += pkts
                     fwd_bytes += b
+                    fwd_items.append(
+                        {
+                            "flow_id": str(f.get("id", "")),
+                            "packets": pkts,
+                            "bytes": b,
+                        }
+                    )
 
             policy_items.sort(key=lambda item: (-item["packets"], item["match"]))
+
+            # Bộ đếm vật lý trên 2 cổng chuyển tiếp (port 1 & port 2) của s2/s3 (không mất khi idleTimeout=10s)
+            port_tx_packets = 0
+            port_tx_bytes = 0
+            try:
+                for ps in self.client.get_port_stats(dev_id):
+                    if str(ps.get("port")) in ("1", "2"):
+                        port_tx_packets += int(ps.get("packetsSent", 0))
+                        port_tx_bytes += int(ps.get("bytesSent", 0))
+            except Exception:
+                pass
+
             branches[sw_name] = {
                 "device_id": dev_id,
                 "role": "Nhánh trên (nhanh: 50 Mbps, 5ms)" if sw_name == "s2" else "Nhánh dưới (chậm: 10 Mbps, 40ms)",
@@ -529,6 +646,9 @@ class PolicyEngine:
                 "fwd_flow_count": fwd_flows,
                 "fwd_packets": fwd_packets,
                 "fwd_bytes": fwd_bytes,
+                "fwd_flow_items": fwd_items,
+                "port_tx_packets": port_tx_packets,
+                "port_tx_bytes": port_tx_bytes,
                 "flows": policy_items,
             }
 
@@ -539,10 +659,293 @@ class PolicyEngine:
             "branches": branches,
         }
 
+    # ── Kiểm tra sức khỏe nhánh & Tự chuyển dự phòng (Mốc 6) ───────────────
+
+    def get_branch_health(
+        self,
+        *,
+        devices: list[dict[str, Any]] | None = None,
+        links: list[dict[str, Any]] | None = None,
+        policy_flows: list[dict[str, Any]] | None = None,
+    ) -> dict[str, Any]:
+        """
+        Kiểm tra trạng thái từng trong 4 cặp link lõi và 2 nhánh (s2, s3) từ ONOS.
+        Đồng thời suy ra nhánh thực tế đang được cài cho nhóm ưu tiên (h1) & nhóm thường (h2).
+        """
+        raw_devices = self.client.get_devices() if devices is None else devices
+        dev_avail = {d["id"]: bool(d.get("available")) for d in raw_devices}
+
+        raw_active_links = (
+            self.client.get_links(only_active=True)
+            if links is None
+            else [l for l in links if l.get("state") == "ACTIVE"]
+        )
+        active_links = {
+            (
+                l["src"]["device"],
+                str(l["src"]["port"]),
+                l["dst"]["device"],
+                str(l["dst"]["port"]),
+            )
+            for l in raw_active_links
+        }
+
+        link_status = {
+            name: required.issubset(active_links)
+            for name, required in BRANCH_REQUIRED_LINKS.items()
+        }
+        s2_up = dev_avail.get(SWITCH_ID["s2"], False) and link_status["s1-s2"] and link_status["s2-s4"]
+        s3_up = dev_avail.get(SWITCH_ID["s3"], False) and link_status["s1-s3"] and link_status["s3-s4"]
+
+        # Đọc nhánh thực tế đang cài trên s1 (lọc bỏ PENDING_REMOVE để không đọc nhầm flow vừa gỡ)
+        raw_policy_flows = (
+            self.client.get_flows_by_app(APP_ID_POLICY) if policy_flows is None else policy_flows
+        )
+        active_policy_flows = [f for f in raw_policy_flows if _is_active_flow(f)]
+        policy_active = len(active_policy_flows) > 0
+        current_fast_branch: str | None = None
+        current_slow_branch: str | None = None
+
+        for f in active_policy_flows:
+            if f.get("deviceId") != SWITCH_ID["s1"]:
+                continue
+            criteria = (f.get("selector") or {}).get("criteria", [])
+            action = format_treatment(f.get("treatment") or {})
+            branch = "s2" if action == "OUT:3" else ("s3" if action == "OUT:4" else None)
+            if not branch:
+                continue
+            crit_str = format_criteria(criteria)
+            if "src=10.0.0.1/32" in crit_str and "dst=10.0.0.3/32" in crit_str and "proto=ICMP" in crit_str:
+                current_fast_branch = branch
+            elif "src=10.0.0.2/32" in crit_str and "dst=10.0.0.3/32" in crit_str and "proto=" not in crit_str:
+                current_slow_branch = branch
+
+        return {
+            "links": link_status,
+            "branches_up": {"s2": s2_up, "s3": s3_up},
+            "policy_active": policy_active,
+            "current_fast_branch": current_fast_branch,
+            "current_slow_branch": current_slow_branch,
+        }
+
+    def get_dashboard_bundle(self) -> dict[str, Any]:
+        """
+        Thu thập đồng bộ dữ liệu cho Web UI chỉ với 1 lượt đọc /devices, /links, /hosts, /flows
+        (giảm từ 13 xuống 6 request REST mỗi chu kỳ poll, tránh gọi lặp API).
+        """
+        devices = self.client.get_devices()
+        links = self.client.get_links()
+        hosts = self.client.get_hosts()
+        all_flows = [f for f in self.client.get_flows() if _is_active_flow(f)]
+        block_flows = [f for f in all_flows if f.get("appId") == APP_ID_BLOCK]
+        policy_flows = [f for f in all_flows if f.get("appId") == APP_ID_POLICY]
+
+        return {
+            "status": self.get_status(
+                devices=devices,
+                links=links,
+                hosts=hosts,
+                block_flows=block_flows,
+                policy_flows=policy_flows,
+            ),
+            "health": self.get_branch_health(
+                devices=devices,
+                links=links,
+                policy_flows=policy_flows,
+            ),
+            "blocks": self.list_blocks(flows=block_flows),
+            "evidence": self.get_evidence(all_flows=all_flows),
+        }
+
+    def reconcile_failover(self) -> dict[str, Any]:
+        """
+        Thực hiện một chu kỳ kiểm tra & tự chuyển dự phòng (idempotent).
+        Trả về dict mô tả trạng thái (mode, changed, message, health).
+        """
+        health = self.get_branch_health()
+        if not health["policy_active"]:
+            return {
+                "mode": "IDLE",
+                "changed": False,
+                "message": "Policy Routing chưa bật — Failover chờ sẵn.",
+                "health": health,
+            }
+
+        s2_up = health["branches_up"]["s2"]
+        s3_up = health["branches_up"]["s3"]
+        cur_fast = health["current_fast_branch"]
+        cur_slow = health["current_slow_branch"]
+
+        if s2_up and s3_up:
+            desired_fast, desired_slow, mode = "s2", "s3", "NORMAL"
+        elif (not s2_up) and s3_up:
+            desired_fast, desired_slow, mode = "s3", "s3", "FAILOVER_TO_S3"
+        elif s2_up and (not s3_up):
+            desired_fast, desired_slow, mode = "s2", "s2", "FAILOVER_TO_S2"
+        else:
+            return {
+                "mode": "BOTH_DOWN",
+                "changed": False,
+                "message": "CẢ HAI nhánh s2 và s3 đều đứt — không còn đường dự phòng!",
+                "health": health,
+            }
+
+        if cur_fast == desired_fast and cur_slow == desired_slow:
+            return {
+                "mode": mode,
+                "changed": False,
+                "message": f"Giữ nguyên trạng thái {mode} (ưu tiên={desired_fast}, thường={desired_slow}).",
+                "health": health,
+            }
+
+        res = self.apply_policy(fast_branch=desired_fast, slow_branch=desired_slow)
+        detail = (
+            f"giữ nguyên {res['kept_unchanged']} flow, cập nhật {res['added_or_updated']} flow, "
+            f"dọn {res['removed_obsolete']} flow cũ"
+        )
+        if mode == "FAILOVER_TO_S3":
+            msg = f"PHÁT HIỆN ĐỨT NHÁNH s2 -> Tự chuyển luồng ưu tiên sang nhánh dự phòng s3 ({detail})."
+        elif mode == "FAILOVER_TO_S2":
+            msg = f"PHÁT HIỆN ĐỨT NHÁNH s3 -> Tự chuyển luồng thường/bulk sang nhánh dự phòng s2 ({detail})."
+        else:
+            msg = f"NHÁNH s2 & s3 ĐÃ HỒI PHỤC -> Khôi phục Policy chuẩn ưu tiên->s2, thường->s3 ({detail})."
+
+        health["current_fast_branch"] = desired_fast
+        health["current_slow_branch"] = desired_slow
+        return {
+            "mode": mode,
+            "changed": True,
+            "message": msg,
+            "health": health,
+        }
+
     def reset_all(self) -> dict[str, int]:
         """Xóa toàn bộ flow do ứng dụng tạo (cả chặn luồng và định tuyến theo chính sách)."""
-        block_count = len(self.client.get_flows_by_app(APP_ID_BLOCK))
-        policy_count = len(self.client.get_flows_by_app(APP_ID_POLICY))
+        block_count = sum(1 for f in self.client.get_flows_by_app(APP_ID_BLOCK) if _is_active_flow(f))
+        policy_count = sum(1 for f in self.client.get_flows_by_app(APP_ID_POLICY) if _is_active_flow(f))
         self.client.delete_flows_by_app(APP_ID_BLOCK)
         self.client.delete_flows_by_app(APP_ID_POLICY)
         return {"removed_blocks": block_count, "removed_policies": policy_count}
+
+
+class FailoverWatcher:
+    """
+    Luồng nền giám sát ONOS /links theo chu kỳ (mặc định 1.0s) để tự chuyển nhánh dự phòng
+    khi Policy Routing đang bật và có sự cố đứt link.
+    """
+
+    def __init__(
+        self,
+        engine: PolicyEngine,
+        *,
+        interval: float = 1.0,
+        action_lock: threading.Lock | None = None,
+        on_event: Callable[[dict[str, Any]], None] | None = None,
+        max_events: int = 50,
+    ) -> None:
+        self.engine = engine
+        self.interval = max(0.2, float(interval))
+        self._action_lock = action_lock
+        self.on_event = on_event
+        self._lock = threading.Lock()
+        self._stop_event = threading.Event()
+        self._thread: threading.Thread | None = None
+        self._mode = "STOPPED"
+        self._last_error: str | None = None
+        self._last_check_ts: str | None = None
+        self._events: deque[dict[str, Any]] = deque(maxlen=max_events)
+
+    def _record(self, level: str, message: str, mode: str | None = None) -> dict[str, Any]:
+        event = {
+            "time": datetime.now().strftime("%H:%M:%S"),
+            "level": level,
+            "mode": mode or self._mode,
+            "message": message,
+        }
+        with self._lock:
+            self._events.appendleft(event)
+        if self.on_event:
+            try:
+                self.on_event(event)
+            except Exception:
+                pass
+        return event
+
+    @property
+    def is_running(self) -> bool:
+        return self._thread is not None and self._thread.is_alive()
+
+    def start(self) -> bool:
+        with self._lock:
+            if self._thread is not None and self._thread.is_alive():
+                return False
+            self._stop_event.clear()
+            self._mode = "STARTING"
+            self._last_error = None
+            self._thread = threading.Thread(target=self._run_loop, name="failover-watcher", daemon=True)
+            self._thread.start()
+        self._record("info", f"Đã bật Failover Watcher (chu kỳ poll {self.interval:.1f}s).", mode="STARTING")
+        return True
+
+    def stop(self) -> bool:
+        with self._lock:
+            thread = self._thread
+            if thread is None or not thread.is_alive():
+                self._mode = "STOPPED"
+                return False
+            self._stop_event.set()
+        thread.join(timeout=3.0)
+        with self._lock:
+            self._thread = None
+            self._mode = "STOPPED"
+        self._record("info", "Đã dừng Failover Watcher.", mode="STOPPED")
+        return True
+
+    def _run_loop(self) -> None:
+        last_mode: str | None = None
+        while not self._stop_event.is_set():
+            try:
+                if self._action_lock is not None:
+                    with self._action_lock:
+                        outcome = self.engine.reconcile_failover()
+                else:
+                    outcome = self.engine.reconcile_failover()
+                mode = outcome["mode"]
+                with self._lock:
+                    self._mode = mode
+                    self._last_error = None
+                    self._last_check_ts = datetime.now().strftime("%H:%M:%S")
+
+                if outcome["changed"]:
+                    level = "warn" if mode.startswith("FAILOVER") else "ok"
+                    self._record(level, outcome["message"], mode=mode)
+                elif mode != last_mode:
+                    level = "error" if mode == "BOTH_DOWN" else "info"
+                    self._record(level, outcome["message"], mode=mode)
+                last_mode = mode
+            except Exception as exc:
+                err_msg = str(exc)
+                with self._lock:
+                    prev_err = self._last_error
+                    self._last_error = err_msg
+                    self._mode = "ERROR"
+                    self._last_check_ts = datetime.now().strftime("%H:%M:%S")
+                if err_msg != prev_err:
+                    self._record("error", f"Lỗi polling ONOS: {err_msg}", mode="ERROR")
+
+            self._stop_event.wait(self.interval)
+
+    def get_state(self) -> dict[str, Any]:
+        with self._lock:
+            return {
+                "running": self.is_running,
+                "mode": self._mode,
+                "interval": self.interval,
+                "last_check": self._last_check_ts,
+                "last_error": self._last_error,
+                "events": list(self._events),
+            }
+
+    def clear_events(self) -> None:
+        with self._lock:
+            self._events.clear()
