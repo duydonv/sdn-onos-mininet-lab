@@ -42,6 +42,22 @@
    - Kết quả: 2 container `healthy`, 5 app `ACTIVE`, GUI `/onos/ui/` & REST docs `/onos/v1/docs/` HTTP 200.
    - ONOS phát hiện đủ 3 switch (`of:0000000000000001..0003`), 4 directed link, 4 host (`10.0.0.1..4`); `pingall` đạt `0% dropped (12/12 received)`.
 
+### Mốc 3 (xong 26/11/2026)
+1. Triển khai topology hình thoi 4 switch – 4 host trong `topo/diamond_topo.py` (OpenFlow 1.3, cố định DPID/MAC/IP/số cổng, tắt IPv6 trên host & interface switch, chờ đủ 8 directed links `ACTIVE`, tự bật `HTTP :80` trên `h3` và `iperf3 :5001` trên `h3`, `h4`):
+   - `s1` (`of:...0001`): `p1→h1 (10.0.0.1)`, `p2→h2 (10.0.0.2)`, `p3→s2`, `p4→s3`
+   - `s2` (`of:...0002`): `p1→s1`, `p2→s4` — nhánh trên `TCLink(bw=50, delay='5ms')`
+   - `s3` (`of:...0003`): `p1→s1`, `p2→s4` — nhánh dưới `TCLink(bw=10, delay='40ms')`
+   - `s4` (`of:...0004`): `p1→h3 (10.0.0.3)`, `p2→h4 (10.0.0.4)`, `p3→s2`, `p4→s3`
+   - Link truy cập (`h1/h2-s1`, `h3/h4-s4`): `TCLink(bw=100, delay='1ms')`; có cờ `--no-tc` dự phòng.
+2. Kiểm chứng tự động toàn bộ tiêu chí Mốc 3:
+   ```bash
+   make test-topo
+   ```
+   - Kết quả: ONOS phát hiện đủ 4/4 switch, 8/8 directed links khớp đúng sơ đồ cổng, 4/4 host khớp đúng switch & cổng gắn (`s1:p1,p2`, `s4:p1,p2`); IPv6 đã tắt trên toàn bộ `h1..h4` và `s1..s4`.
+   - `pingall` đạt `0% dropped (12/12 received)`; `h1 ping -c 5 h3` đạt `0% packet loss`, **không có `DUP!`**, `avg RTT = 164.204 ms` (do `fwd` mặc định chọn nhánh chậm `s3`).
+   - `TCLink` áp dụng đúng `htb + netem` (`delay 5ms` trên `s1-eth3`, `delay 40ms` trên `s1-eth4`).
+   - Dịch vụ nền OK: `h1 curl http://10.0.0.3/` trả về `SDN Lab Web Server - h3 (10.0.0.3)`; `iperf3` (`h1→h3:5001` và `h2→h4:5001`, 3s) đạt `7.39 Mbits/sec` (đều đi qua nhánh `s3` 10 Mbps).
+
 ## Lỗi gặp phải / hạn chế
 
 | Ngày | Hiện tượng | Nguyên nhân | Cách xử lý |
@@ -50,3 +66,6 @@
 | 22/11/2026 | Host không được chạy `openvswitch-switch` cùng lúc với OVS trong container (`network_mode: host`) | Hai tiến trình `ovs-vswitchd` tranh nhau cùng kernel datapath `ovs-system` | `install_host.sh` tắt `openvswitch-switch` trên host; chỉ chạy OVS trong container |
 | 25/11/2026 | `mn --test pingall` báo lỗi khi ONOS đang chạy | Controller thử nghiệm mặc định của Mininet cũng dùng cổng 6653, trùng với ONOS | `make test-mn` dùng `--controller ovsc,port=6654` |
 | 25/11/2026 | ONOS tự bật mỗi lần khởi động máy (khoảng 1 GB RAM); cổng ONOS mở ra mọi interface trong khi vẫn dùng mật khẩu mặc định | `restart: unless-stopped`; publish cổng trên `0.0.0.0` | Bỏ restart policy; chỉ publish cổng trên `127.0.0.1` |
+| 26/11/2026 | Rủi ro bão multicast IPv6 (`33:33:...`) ngắn và nhiễu Wireshark khi bật topo hình thoi có vòng lặp L2 (`s1-s2-s4-s3-s1`) | Interface Linux tự phát multicast IPv6 ngay khi bật, trong khi `org.onosproject.fwd` chưa học xong vòng lặp qua LLDP trong 2–3 giây đầu | Tắt IPv6 (`disable_ipv6=1`) riêng trên host Mininet & interface switch (`s1..s4`, `sX-ethY`), và chờ ONOS nhận đủ 8 directed links `ACTIVE` trước khi phát lưu lượng |
+| 26/11/2026 | Dưới `org.onosproject.fwd` mặc định, cả `h1→h3` lẫn `h2→h4` đều bị dồn sang nhánh chậm `s3` (`164.2 ms`, `7.39 Mbps`), bỏ phí nhánh nhanh `s2` (`50 Mbps`, `5 ms`) | `fwd` chỉ chọn đường ngắn nhất theo số chặng (hop count bằng nhau = 2 hop), không xét băng thông/độ trễ hay loại dịch vụ | Hạn chế cố hữu của chuyển tiếp reactive cơ bản — động lực trực tiếp cho ứng dụng Policy Routing (Mốc 5) |
+| 26/11/2026 | Mininet `TCLink` in cảnh báo `Warning: sch_htb: quantum of class 50001 is big` trên các link ≥ 50 Mbps | Mininet mặc định đặt `r2q=10` khi khởi tạo `tc htb`, làm `quantum` vượt ngưỡng khuyến nghị của kernel | Cảnh báo vô hại (băng thông/độ trễ vẫn áp đúng `htb + netem`); giữ cấu hình chuẩn và cung cấp cờ `--no-tc` khi cần chạy gọn |
