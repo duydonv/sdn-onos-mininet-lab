@@ -1,4 +1,4 @@
-.PHONY: help up-mininet up down status check wait-onos test-mn test-onos mn-onos mn-shell mn-clean onos-logs onos-cli
+.PHONY: help up-mininet up down status check wait-onos test-mn test-onos mn-onos topo topo-no-tc test-topo mn-shell mn-clean onos-logs onos-cli
 
 help:
 	@echo "Các lệnh hay dùng:"
@@ -6,7 +6,10 @@ help:
 	@echo "  make up          - Build & chạy toàn bộ lab (ONOS + Mininet)"
 	@echo "  make wait-onos   - Chờ ONOS khởi động xong và xác nhận các app đã ACTIVE"
 	@echo "  make test-onos   - Kiểm tra nhanh Mininet (tree,2,2) nối ONOS + pingall"
-	@echo "  make mn-onos     - Mở Mininet tương tác nối ONOS (để xem GUI ONOS trực tiếp)"
+	@echo "  make mn-onos     - Mở Mininet tương tác nối ONOS (topo tree,2,2 mẫu)"
+	@echo "  make topo        - Chạy topology hình thoi 4S-4H (TCLink + dịch vụ h3/h4) nối ONOS"
+	@echo "  make topo-no-tc  - Chạy topology hình thoi 4S-4H không dùng TCLink (dự phòng)"
+	@echo "  make test-topo   - Kiểm chứng tự động Mốc 3 (4 switch, 8 links, pingall, TCLink, HTTP/iperf3)"
 	@echo "  make down        - Dừng và dọn các container"
 	@echo "  make status      - Xem trạng thái container"
 	@echo "  make check       - Chạy kiểm tra môi trường (./scripts/check_env.sh)"
@@ -30,6 +33,20 @@ test-onos:
 
 mn-onos:
 	docker compose exec mininet mn --controller remote,ip=127.0.0.1,port=6653 --switch ovs,protocols=OpenFlow13 --topo tree,depth=2,fanout=2
+
+topo:
+	docker compose exec -T mininet mn -c >/dev/null 2>&1 || true
+	docker compose exec mininet python3 /workspace/topo/diamond_topo.py
+
+topo-no-tc:
+	docker compose exec -T mininet mn -c >/dev/null 2>&1 || true
+	docker compose exec mininet python3 /workspace/topo/diamond_topo.py --no-tc
+
+test-topo:
+	./scripts/wait_onos.sh 120
+	docker compose exec -T mininet mn -c >/dev/null 2>&1 || true
+	docker compose exec -T mininet python3 /workspace/topo/diamond_topo.py --test
+	docker compose exec -T mininet mn -c >/dev/null 2>&1 || true
 
 down:
 	docker compose down
