@@ -40,8 +40,9 @@ status:
 check:
 	./scripts/check_env.sh
 
+# Dùng controller thử nghiệm ở cổng 6654 để không đụng ONOS đang giữ cổng 6653
 test-mn:
-	docker compose exec mininet mn --test pingall
+	docker compose exec mininet mn --controller ovsc,port=6654 --test pingall
 
 mn-shell:
 	docker compose exec mininet bash
