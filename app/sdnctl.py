@@ -11,6 +11,8 @@ Ví dụ sử dụng (chạy trên máy thật Ubuntu hoặc bên trong containe
   python3 app/sdnctl.py policy apply
   python3 app/sdnctl.py policy list --switch s2
   python3 app/sdnctl.py evidence
+  python3 app/sdnctl.py failover check
+  python3 app/sdnctl.py failover watch --interval 1.0
   python3 app/sdnctl.py policy clear
   python3 app/sdnctl.py reset
 """
@@ -20,6 +22,7 @@ from __future__ import annotations
 import argparse
 import json
 import sys
+import time
 from pathlib import Path
 
 # Cho phép chạy trực tiếp bằng `python3 app/sdnctl.py` từ bất kỳ thư mục nào
@@ -28,7 +31,7 @@ if str(PROJECT_ROOT) not in sys.path:
     sys.path.insert(0, str(PROJECT_ROOT))
 
 from app.onos_client import ONOSClient, ONOSError  # noqa: E402
-from app.policy_engine import PolicyEngine  # noqa: E402
+from app.policy_engine import FailoverWatcher, PolicyEngine  # noqa: E402
 
 
 def cmd_status(engine: PolicyEngine, args: argparse.Namespace) -> int:
@@ -200,6 +203,51 @@ def cmd_evidence(engine: PolicyEngine, args: argparse.Namespace) -> int:
     return 0
 
 
+def cmd_failover_check(engine: PolicyEngine, args: argparse.Namespace) -> int:
+    health = engine.get_branch_health()
+    if args.json:
+        print(json.dumps(health, indent=2, ensure_ascii=False))
+        return 0
+
+    links = health["links"]
+    branches = health["branches_up"]
+    link_str = ", ".join(f"{k}={'UP' if v else 'DOWN'}" for k, v in links.items())
+    print(f"Liên kết lõi   : {link_str}")
+    print(
+        f"Trạng thái nhánh: s2={'UP' if branches['s2'] else 'DOWN'} | "
+        f"s3={'UP' if branches['s3'] else 'DOWN'}"
+    )
+    if health["policy_active"]:
+        print(
+            f"Policy đang áp : ưu tiên -> {health['current_fast_branch']} | "
+            f"thường/bulk -> {health['current_slow_branch']}"
+        )
+    else:
+        print("Policy đang áp : CHƯA BẬT (đang dùng fwd mặc định)")
+    return 0
+
+
+def cmd_failover_watch(engine: PolicyEngine, args: argparse.Namespace) -> int:
+    def _printer(event: dict) -> None:
+        tag = event["level"].upper()
+        print(f"[{event['time']}] [{tag:<5}] [{event['mode']:<14}] {event['message']}", flush=True)
+
+    watcher = FailoverWatcher(engine, interval=args.interval, on_event=_printer)
+    print(
+        f"Đang chạy Failover Watcher (chu kỳ {args.interval:.1f}s). "
+        "Thử `link s1 s2 down` / `link s1 s2 up` trong Mininet. Nhấn Ctrl+C để dừng.",
+        flush=True,
+    )
+    watcher.start()
+    try:
+        while True:
+            time.sleep(0.5)
+    except KeyboardInterrupt:
+        print("\nĐang dừng Failover Watcher...", flush=True)
+        watcher.stop()
+        return 0
+
+
 def cmd_reset(engine: PolicyEngine, args: argparse.Namespace) -> int:
     summary = engine.reset_all()
     if args.json:
@@ -263,6 +311,16 @@ def build_parser() -> argparse.ArgumentParser:
 
     p_evidence = sub.add_parser("evidence", help="In bảng đối chiếu bộ đếm packets/bytes trên s2 vs s3")
     p_evidence.set_defaults(func=cmd_evidence)
+
+    p_failover = sub.add_parser("failover", help="Giám sát link & tự chuyển nhánh dự phòng khi đứt link")
+    fo_sub = p_failover.add_subparsers(dest="failover_action", required=True)
+
+    p_fo_check = fo_sub.add_parser("check", help="Kiểm tra nhanh trạng thái 4 cặp link lõi & 2 nhánh")
+    p_fo_check.set_defaults(func=cmd_failover_check)
+
+    p_fo_watch = fo_sub.add_parser("watch", help="Chạy vòng lặp giám sát tự chuyển dự phòng (Ctrl+C để dừng)")
+    p_fo_watch.add_argument("--interval", type=float, default=1.0, help="Chu kỳ poll ONOS /links tính bằng giây (mặc định: 1.0)")
+    p_fo_watch.set_defaults(func=cmd_failover_watch)
 
     p_reset = sub.add_parser("reset", help="Xóa toàn bộ luật do app tạo (block + policy)")
     p_reset.set_defaults(func=cmd_reset)

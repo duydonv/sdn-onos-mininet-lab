@@ -1,0 +1,1290 @@
+<!DOCTYPE html>
+<html lang="vi">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>SDN Control Plane — ONOS + Mininet</title>
+  <style>
+    :root {
+      --bg: #0b1120;
+      --surface: #111827;
+      --surface-2: #0f172a;
+      --elevated: #1e293b;
+      --border: rgba(148, 163, 184, 0.16);
+      --border-strong: rgba(148, 163, 184, 0.28);
+      --text: #f1f5f9;
+      --muted: #94a3b8;
+      --green: #10b981;
+      --green-bright: #34d399;
+      --green-bg: rgba(16, 185, 129, 0.14);
+      --blue: #38bdf8;
+      --blue-bg: rgba(56, 189, 248, 0.14);
+      --amber: #f59e0b;
+      --amber-bright: #fbbf24;
+      --amber-bg: rgba(245, 158, 11, 0.14);
+      --red: #ef4444;
+      --red-bright: #f87171;
+      --red-bg: rgba(239, 68, 68, 0.14);
+      --radius: 12px;
+    }
+
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      font-family: "Inter", "Segoe UI", system-ui, -apple-system, sans-serif;
+      background: var(--bg);
+      color: var(--text);
+      font-size: 13.5px;
+      line-height: 1.45;
+      -webkit-font-smoothing: antialiased;
+    }
+
+    /* ── Top Navigation Bar ── */
+    header {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      padding: 10px 20px;
+      background: rgba(11, 17, 32, 0.92);
+      backdrop-filter: blur(8px);
+      border-bottom: 1px solid var(--border);
+      position: sticky;
+      top: 0;
+      z-index: 20;
+    }
+    .brand { display: flex; align-items: center; gap: 10px; }
+    .brand-mark {
+      width: 30px;
+      height: 30px;
+      border-radius: 8px;
+      background: linear-gradient(135deg, #0284c7, #10b981);
+      display: grid;
+      place-items: center;
+      font-weight: 800;
+      font-size: 12px;
+      color: #fff;
+      letter-spacing: -0.3px;
+    }
+    .brand h1 { margin: 0; font-size: 15.5px; font-weight: 700; letter-spacing: -0.2px; }
+    .brand small { display: block; color: var(--muted); font-size: 11.5px; }
+
+    .header-center { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+    .header-right { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+
+    /* ── Pills & Badges ── */
+    .pill {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      padding: 4px 10px;
+      border-radius: 999px;
+      font-size: 12px;
+      font-weight: 600;
+      border: 1px solid var(--border);
+      background: var(--surface);
+      color: var(--muted);
+      white-space: nowrap;
+    }
+    .pill.ok { color: var(--green-bright); border-color: rgba(16,185,129,0.38); background: var(--green-bg); }
+    .pill.warn { color: var(--amber-bright); border-color: rgba(245,158,11,0.42); background: var(--amber-bg); }
+    .pill.err { color: var(--red-bright); border-color: rgba(239,68,68,0.42); background: var(--red-bg); }
+    .pill.info { color: var(--blue); border-color: rgba(56,189,248,0.38); background: var(--blue-bg); }
+    .dot { width: 7px; height: 7px; border-radius: 50%; background: currentColor; flex-shrink: 0; }
+
+    .delta-badge {
+      display: inline-flex;
+      align-items: center;
+      padding: 2px 7px;
+      border-radius: 999px;
+      font-size: 11px;
+      font-weight: 700;
+      font-variant-numeric: tabular-nums;
+      opacity: 0;
+      transition: opacity 0.25s;
+    }
+    .delta-badge.show { opacity: 1; }
+    .delta-badge.fast { background: var(--green-bg); color: var(--green-bright); border: 1px solid rgba(16,185,129,0.4); }
+    .delta-badge.slow { background: var(--amber-bg); color: var(--amber-bright); border: 1px solid rgba(245,158,11,0.4); }
+    .delta-badge.down { opacity: 1; background: var(--red-bg); color: var(--red-bright); border: 1px solid rgba(239,68,68,0.45); }
+
+    /* ── Buttons ── */
+    button, a.btn {
+      appearance: none;
+      border: 1px solid var(--border-strong);
+      background: var(--elevated);
+      color: var(--text);
+      padding: 7px 12px;
+      border-radius: 8px;
+      font-size: 12.5px;
+      font-weight: 600;
+      cursor: pointer;
+      text-decoration: none;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      gap: 6px;
+      transition: background 0.15s, border-color 0.15s, transform 0.05s;
+    }
+    button:hover, a.btn:hover { background: #283548; }
+    button:active { transform: translateY(1px); }
+    .btn-primary { background: #0284c7; border-color: #38bdf8; color: #fff; }
+    .btn-primary:hover { background: #0369a1; }
+    .btn-success { background: #047857; border-color: #10b981; color: #fff; }
+    .btn-success:hover { background: #065f46; }
+    .btn-warn { background: #b45309; border-color: #f59e0b; color: #fff; }
+    .btn-warn:hover { background: #92400e; }
+    .btn-danger { background: #b91c1c; border-color: #ef4444; color: #fff; }
+    .btn-danger:hover { background: #991b1b; }
+    .btn-ghost { background: transparent; border-color: var(--border); color: var(--muted); }
+    .btn-ghost:hover { color: var(--text); background: rgba(148,163,184,0.1); }
+    .btn-sm { padding: 4px 9px; font-size: 12px; border-radius: 6px; }
+    .btn-row { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+
+    /* ── Main Layout ── */
+    main {
+      max-width: 1440px;
+      margin: 0 auto;
+      padding: 14px 20px 24px;
+      display: flex;
+      flex-direction: column;
+      gap: 14px;
+    }
+
+    /* Live Ticker & Alert Banner */
+    .banner {
+      padding: 9px 14px;
+      border-radius: 9px;
+      font-size: 12.5px;
+      display: none;
+      align-items: center;
+      gap: 10px;
+    }
+    .banner.show { display: flex; }
+    .banner.err { background: var(--red-bg); border: 1px solid rgba(239,68,68,0.45); color: #fecaca; }
+    .banner.warn { background: var(--amber-bg); border: 1px solid rgba(245,158,11,0.45); color: #fde68a; }
+
+    .ticker {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      padding: 7px 14px;
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: 9px;
+      font-size: 12.5px;
+    }
+    .ticker-left { display: flex; align-items: center; gap: 8px; min-width: 0; }
+    .ticker-msg {
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      color: var(--text);
+    }
+
+    /* Primary 2-column Workspace */
+    .workspace {
+      display: grid;
+      grid-template-columns: 1.32fr 0.92fr;
+      gap: 14px;
+      align-items: stretch;
+    }
+    @media (max-width: 1060px) {
+      .workspace { grid-template-columns: 1fr; }
+    }
+
+    .card {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: var(--radius);
+      padding: 14px 16px;
+      display: flex;
+      flex-direction: column;
+      gap: 12px;
+    }
+    .card-hdr {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+    }
+    .card-hdr h2 { margin: 0; font-size: 14px; font-weight: 700; letter-spacing: -0.1px; }
+    .muted { color: var(--muted); font-size: 12px; }
+
+    /* ── Hero Topology SVG ── */
+    .topo-stage {
+      background: var(--surface-2);
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      padding: 10px 10px 6px;
+    }
+    svg.topo { width: 100%; height: auto; display: block; }
+    .link-access { stroke: #475569; stroke-width: 2.2; }
+    .link-core { stroke: #475569; stroke-width: 3.4; stroke-linecap: round; transition: stroke 0.25s; }
+    .link-core.up { stroke: #10b981; }
+    .link-core.up-slow { stroke: #38bdf8; }
+    .link-core.up-fallback { stroke: #f59e0b; }
+    .link-core.down { stroke: #ef4444; stroke-dasharray: 8 6; opacity: 0.85; }
+    .link-pulse {
+      fill: none;
+      stroke-width: 3.4;
+      stroke-dasharray: 8 14;
+      stroke-linecap: round;
+      opacity: 0;
+      transition: opacity 0.3s;
+    }
+    .link-pulse.active {
+      opacity: 0.9;
+      animation: flowDash 1.1s linear infinite;
+    }
+    @keyframes flowDash {
+      from { stroke-dashoffset: 22; }
+      to { stroke-dashoffset: 0; }
+    }
+
+    .node-sw { fill: #111827; stroke: #38bdf8; stroke-width: 2; transition: stroke 0.2s, fill 0.2s, opacity 0.2s; }
+    .node-sw.ok-fast { stroke: #10b981; }
+    .node-sw.ok-slow { stroke: #f59e0b; }
+    .node-sw.down { stroke: #ef4444; fill: #261217; opacity: 0.85; }
+    .node-host { fill: #162033; stroke: #475569; stroke-width: 1.6; }
+    .svg-title { fill: #f1f5f9; font-size: 12px; font-weight: 700; text-anchor: middle; }
+    .svg-sub { fill: #94a3b8; font-size: 10.5px; text-anchor: middle; }
+    .svg-stat { fill: #e2e8f0; font-size: 11px; font-weight: 700; text-anchor: middle; font-variant-numeric: tabular-nums; }
+    .svg-pill-bg { fill: #0b1120; stroke-width: 1.2; }
+    .svg-pill-txt { font-size: 10px; font-weight: 700; text-anchor: middle; dominant-baseline: central; }
+
+    /* ── Branch Comparison Strip (s2 vs s3) ── */
+    .branch-hdr {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      margin-top: 2px;
+    }
+    .kpi-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+    @media (max-width: 640px) { .kpi-grid { grid-template-columns: 1fr; } }
+    .kpi {
+      background: var(--surface-2);
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      padding: 11px 13px;
+      transition: border-color 0.25s, box-shadow 0.25s;
+    }
+    .kpi.pulse-fast { border-color: rgba(16,185,129,0.55); box-shadow: 0 0 0 1px rgba(16,185,129,0.2) inset; }
+    .kpi.pulse-slow { border-color: rgba(245,158,11,0.55); box-shadow: 0 0 0 1px rgba(245,158,11,0.2) inset; }
+    .kpi.branch-down { border-color: rgba(239,68,68,0.5); opacity: 0.85; }
+    .kpi-top { display: flex; align-items: center; justify-content: space-between; gap: 6px; }
+    .kpi-name { font-size: 12px; font-weight: 700; color: var(--text); }
+    .kpi-spec { font-size: 11px; color: var(--muted); }
+    .kpi-main {
+      display: flex;
+      align-items: baseline;
+      justify-content: space-between;
+      gap: 8px;
+      margin: 6px 0 4px;
+    }
+    .kpi-val { font-size: 24px; font-weight: 800; letter-spacing: -0.5px; font-variant-numeric: tabular-nums; }
+    .kpi.fast .kpi-val { color: var(--green-bright); }
+    .kpi.slow .kpi-val { color: var(--amber-bright); }
+    .kpi-sub { font-size: 11.5px; color: var(--muted); display: flex; justify-content: space-between; gap: 6px; }
+
+    .ratio-wrap {
+      display: flex;
+      flex-direction: column;
+      gap: 4px;
+    }
+    .ratio-bar {
+      height: 8px;
+      background: var(--surface-2);
+      border-radius: 999px;
+      overflow: hidden;
+      display: flex;
+      border: 1px solid var(--border);
+    }
+    .ratio-s2 { background: var(--green); transition: width 0.35s ease; }
+    .ratio-s3 { background: var(--amber); transition: width 0.35s ease; }
+    .ratio-labels { display: flex; justify-content: space-between; font-size: 11px; color: var(--muted); }
+
+    /* ── Tabs ── */
+    .tabs {
+      display: flex;
+      gap: 4px;
+      background: var(--surface-2);
+      padding: 4px;
+      border-radius: 9px;
+      border: 1px solid var(--border);
+    }
+    .tab-btn {
+      flex: 1;
+      border: 1px solid transparent;
+      background: transparent;
+      color: var(--muted);
+      padding: 6px 10px;
+      border-radius: 6px;
+      font-size: 12.5px;
+      font-weight: 600;
+      cursor: pointer;
+    }
+    .tab-btn:hover { color: var(--text); background: rgba(148,163,184,0.08); }
+    .tab-btn.active {
+      background: var(--elevated);
+      color: var(--text);
+      border-color: var(--border-strong);
+    }
+    .tab-count {
+      background: var(--red-bg);
+      color: var(--red-bright);
+      border: 1px solid rgba(239,68,68,0.4);
+      padding: 0 6px;
+      border-radius: 999px;
+      font-size: 11px;
+      margin-left: 4px;
+    }
+    .tab-count.zero {
+      background: rgba(148,163,184,0.12);
+      color: var(--muted);
+      border-color: transparent;
+    }
+    .tab-pane { display: none; flex-direction: column; gap: 12px; }
+    .tab-pane.active { display: flex; }
+
+    /* ── Control Blocks ── */
+    .ctrl-box {
+      background: var(--surface-2);
+      border: 1px solid var(--border);
+      border-radius: 9px;
+      padding: 11px 12px;
+      display: flex;
+      flex-direction: column;
+      gap: 9px;
+    }
+    .ctrl-box-hdr {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+    }
+    .ctrl-box-hdr strong { font-size: 13px; }
+
+    .policy-list { display: flex; flex-direction: column; gap: 6px; }
+    .policy-row {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      padding: 7px 10px;
+      border-radius: 7px;
+      background: rgba(30, 41, 59, 0.55);
+      border: 1px solid rgba(148,163,184,0.1);
+    }
+    .policy-row .p-title { font-weight: 600; font-size: 12.5px; }
+    .policy-row .p-desc { font-size: 11.5px; color: var(--muted); }
+
+    details.custom-block {
+      background: var(--surface-2);
+      border: 1px solid var(--border);
+      border-radius: 9px;
+      padding: 8px 11px;
+    }
+    details.custom-block summary {
+      cursor: pointer;
+      font-size: 12.5px;
+      font-weight: 600;
+      color: var(--blue);
+      list-style: none;
+    }
+    details.custom-block summary::-webkit-details-marker { display: none; }
+    .form-grid {
+      margin-top: 10px;
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 8px;
+    }
+    label.field { display: flex; flex-direction: column; gap: 4px; font-size: 11.5px; color: var(--muted); }
+    select, input[type="number"] {
+      background: var(--surface);
+      border: 1px solid var(--border-strong);
+      color: var(--text);
+      padding: 6px 8px;
+      border-radius: 6px;
+      font-size: 12.5px;
+      width: 100%;
+    }
+    .check-inline {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      font-size: 12px;
+      color: var(--muted);
+      cursor: pointer;
+    }
+
+    /* ── Tables & Logs ── */
+    table { width: 100%; border-collapse: collapse; font-size: 12.5px; }
+    th, td {
+      text-align: left;
+      padding: 7px 10px;
+      border-bottom: 1px solid rgba(148,163,184,0.1);
+    }
+    th {
+      color: var(--muted);
+      font-weight: 600;
+      font-size: 11px;
+      text-transform: uppercase;
+      letter-spacing: 0.4px;
+      background: rgba(15, 23, 42, 0.7);
+      position: sticky;
+      top: 0;
+    }
+    td.num, th.num { text-align: right; font-variant-numeric: tabular-nums; }
+    tr.hit td { background: rgba(56, 189, 248, 0.06); }
+    .table-scroll {
+      max-height: 225px;
+      overflow-y: auto;
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      background: var(--surface-2);
+    }
+    code {
+      font-family: "JetBrains Mono", "Fira Code", monospace;
+      font-size: 11.5px;
+      background: rgba(15, 23, 42, 0.85);
+      padding: 1px 5px;
+      border-radius: 4px;
+      color: #bae6fd;
+    }
+
+    .filter-row { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+    .chip {
+      padding: 3px 9px;
+      border-radius: 999px;
+      font-size: 11.5px;
+      font-weight: 600;
+      background: var(--surface-2);
+      border: 1px solid var(--border);
+      color: var(--muted);
+      cursor: pointer;
+    }
+    .chip.active { background: var(--blue-bg); color: var(--blue); border-color: rgba(56,189,248,0.45); }
+
+    .log-box {
+      max-height: 210px;
+      overflow-y: auto;
+      background: var(--surface-2);
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      padding: 8px 12px;
+      font-family: "JetBrains Mono", "Fira Code", monospace;
+      font-size: 12px;
+      display: flex;
+      flex-direction: column;
+      gap: 5px;
+    }
+    .log-line { display: flex; gap: 8px; align-items: baseline; }
+    .log-time { color: var(--muted); flex-shrink: 0; }
+    .log-tag { font-weight: 700; min-width: 68px; flex-shrink: 0; }
+    .log-ok { color: var(--green-bright); }
+    .log-warn { color: var(--amber-bright); }
+    .log-error { color: var(--red-bright); }
+    .log-info { color: var(--blue); }
+
+    .toast {
+      position: fixed;
+      right: 18px;
+      bottom: 18px;
+      background: #0f172a;
+      border: 1px solid var(--blue);
+      color: var(--text);
+      padding: 9px 14px;
+      border-radius: 8px;
+      box-shadow: 0 10px 28px rgba(0,0,0,0.5);
+      opacity: 0;
+      transform: translateY(8px);
+      pointer-events: none;
+      transition: opacity 0.2s, transform 0.2s;
+      z-index: 40;
+      max-width: 400px;
+      font-size: 12.5px;
+    }
+    .toast.show { opacity: 1; transform: translateY(0); }
+    .toast.err { border-color: var(--red); }
+  </style>
+</head>
+<body>
+  <header>
+    <div class="brand">
+      <div class="brand-mark">SDN</div>
+      <div>
+        <h1>SDN Control Plane</h1>
+        <small>ONOS 2.7.0 &bull; OpenFlow 1.3 &bull; Diamond 4S–4H</small>
+      </div>
+    </div>
+
+    <div class="header-center">
+      <span id="onos-pill" class="pill info"><span class="dot"></span> Đang kết nối ONOS...</span>
+      <span id="hero-mode-pill" class="pill">Chế độ: --</span>
+      <span id="hero-block-pill" class="pill">Chặn: 0</span>
+    </div>
+
+    <div class="header-right">
+      <label class="check-inline" title="Tự động đồng bộ mỗi 2 giây">
+        <input id="auto-refresh" type="checkbox" checked /> Auto 2s
+      </label>
+      <span id="sync-time" class="muted">--:--:--</span>
+      <a class="btn btn-sm btn-ghost" href="http://localhost:8181/onos/ui" target="_blank" rel="noopener">ONOS GUI &nearr;</a>
+      <button class="btn-danger btn-sm" onclick="callApi('/api/reset', {})">Reset</button>
+    </div>
+  </header>
+
+  <main>
+    <div id="alert-banner" class="banner"></div>
+
+    <!-- Thanh tin tức 1 dòng: luôn hiện sự kiện gần nhất (kể cả Failover) -->
+    <div class="ticker">
+      <div class="ticker-left">
+        <span id="ticker-pill" class="pill info" style="padding: 2px 8px; font-size: 11px;">SỰ KIỆN</span>
+        <span id="ticker-msg" class="ticker-msg">Đang tải trạng thái hệ thống...</span>
+      </div>
+      <span id="topo-summary" class="muted" style="flex-shrink:0;">0/4 switches &bull; 0/8 links</span>
+    </div>
+
+    <!-- KHU VỰC CHÍNH (2 CỘT: TRÁI = TRỰC QUAN MẠNG & s2 vs s3 | PHẢI = BẢNG ĐIỀU KHIỂN 2 TAB) -->
+    <div class="workspace">
+      <!-- CỘT TRÁI: TOPOLOGY + ĐỐI CHIẾU s2 vs s3 -->
+      <section class="card">
+        <div class="card-hdr">
+          <h2>Bản đồ mạng &amp; Lưu lượng hai nhánh lõi</h2>
+          <div class="btn-row">
+            <span id="counter-mode-pill" class="pill info" style="padding:2px 9px; font-size:11px;">Chế độ đếm: --</span>
+            <button class="btn-sm btn-ghost" onclick="callApi('/api/counters/zero', {})" title="Đặt bộ đếm hiển thị về 0 mà không tắt Policy">Đặt mốc 0</button>
+          </div>
+        </div>
+
+        <div class="topo-stage">
+          <svg class="topo" viewBox="0 0 680 272" aria-label="Diamond SDN Topology">
+            <!-- Access links -->
+            <line class="link-access" x1="102" y1="66" x2="156" y2="124" />
+            <line class="link-access" x1="102" y1="206" x2="156" y2="148" />
+            <line class="link-access" x1="524" y1="124" x2="578" y2="66" />
+            <line class="link-access" x1="524" y1="148" x2="578" y2="206" />
+
+            <!-- Core links -->
+            <line id="lnk-s1-s2" class="link-core" x1="196" y1="122" x2="275" y2="56" />
+            <line id="lnk-s2-s4" class="link-core" x1="405" y1="56" x2="484" y2="122" />
+            <line id="lnk-s1-s3" class="link-core" x1="196" y1="150" x2="275" y2="216" />
+            <line id="lnk-s3-s4" class="link-core" x1="405" y1="216" x2="484" y2="150" />
+
+            <!-- Animated traffic pulse overlays -->
+            <path id="pulse-s2" class="link-pulse" stroke="#6ee7b7" d="M 196 122 L 275 56 M 405 56 L 484 122" />
+            <path id="pulse-s3" class="link-pulse" stroke="#fde68a" d="M 196 150 L 275 216 M 405 216 L 484 150" />
+
+            <!-- Link status pills (đặt tách hoàn toàn khỏi hộp s2/s3 để không bao giờ đè chữ) -->
+            <g>
+              <rect id="pill-bg-s1-s2" class="svg-pill-bg" x="178" y="56" width="72" height="20" rx="10" stroke="#10b981" />
+              <text id="lbl-s1-s2" class="svg-pill-txt" x="214" y="66" fill="#34d399">s1-s2 UP</text>
+            </g>
+            <g>
+              <rect id="pill-bg-s2-s4" class="svg-pill-bg" x="430" y="56" width="72" height="20" rx="10" stroke="#10b981" />
+              <text id="lbl-s2-s4" class="svg-pill-txt" x="466" y="66" fill="#34d399">s2-s4 UP</text>
+            </g>
+            <g>
+              <rect id="pill-bg-s1-s3" class="svg-pill-bg" x="178" y="196" width="72" height="20" rx="10" stroke="#10b981" />
+              <text id="lbl-s1-s3" class="svg-pill-txt" x="214" y="206" fill="#34d399">s1-s3 UP</text>
+            </g>
+            <g>
+              <rect id="pill-bg-s3-s4" class="svg-pill-bg" x="430" y="196" width="72" height="20" rx="10" stroke="#10b981" />
+              <text id="lbl-s3-s4" class="svg-pill-txt" x="466" y="206" fill="#34d399">s3-s4 UP</text>
+            </g>
+
+            <!-- Left hosts -->
+            <rect class="node-host" x="12" y="42" width="90" height="48" rx="8" />
+            <text class="svg-title" x="57" y="62">h1 (Nhân viên)</text>
+            <text class="svg-sub" x="57" y="78">10.0.0.1</text>
+
+            <rect class="node-host" x="12" y="182" width="90" height="48" rx="8" />
+            <text class="svg-title" x="57" y="202">h2 (Khách)</text>
+            <text class="svg-sub" x="57" y="218">10.0.0.2</text>
+
+            <!-- Right hosts -->
+            <rect class="node-host" x="578" y="42" width="90" height="48" rx="8" />
+            <text class="svg-title" x="623" y="62">h3 (Web :80)</text>
+            <text class="svg-sub" x="623" y="78">10.0.0.3</text>
+
+            <rect class="node-host" x="578" y="182" width="90" height="48" rx="8" />
+            <text class="svg-title" x="623" y="202">h4 (iPerf :5001)</text>
+            <text class="svg-sub" x="623" y="218">10.0.0.4</text>
+
+            <!-- Edge switches -->
+            <circle id="sw-s1" class="node-sw" cx="176" cy="136" r="24" />
+            <text class="svg-title" x="176" y="134">s1</text>
+            <text class="svg-sub" x="176" y="148">Edge L</text>
+
+            <circle id="sw-s4" class="node-sw" cx="504" cy="136" r="24" />
+            <text class="svg-title" x="504" y="134">s4</text>
+            <text class="svg-sub" x="504" y="148">Edge R</text>
+
+            <!-- Core switch s2 -->
+            <rect id="sw-s2" class="node-sw ok-fast" x="275" y="18" width="130" height="62" rx="10" />
+            <text class="svg-title" x="340" y="36">s2 &bull; 50M / 5ms</text>
+            <text id="svg-s2-pkts" class="svg-stat" x="340" y="53">0 pkts</text>
+            <text id="svg-s2-tag" class="svg-sub" x="340" y="69" fill="#34d399">Nhánh ưu tiên</text>
+
+            <!-- Core switch s3 -->
+            <rect id="sw-s3" class="node-sw ok-slow" x="275" y="192" width="130" height="62" rx="10" />
+            <text class="svg-title" x="340" y="210">s3 &bull; 10M / 40ms</text>
+            <text id="svg-s3-pkts" class="svg-stat" x="340" y="227">0 pkts</text>
+            <text id="svg-s3-tag" class="svg-sub" x="340" y="243" fill="#fbbf24">Thường / Dự phòng</text>
+          </svg>
+        </div>
+
+        <!-- 2 thẻ so sánh trực diện s2 vs s3 -->
+        <div class="kpi-grid">
+          <div id="card-s2" class="kpi fast">
+            <div class="kpi-top">
+              <span class="kpi-name">s2 &bull; Nhánh trên (Ưu tiên)</span>
+              <span class="kpi-spec">50 Mbps &bull; 5ms</span>
+            </div>
+            <div class="kpi-main">
+              <span id="kpi-s2-pkts" class="kpi-val">0 pkts</span>
+              <span id="kpi-s2-delta" class="delta-badge fast">+0 pkts</span>
+            </div>
+            <div class="kpi-sub">
+              <span id="kpi-s2-bytes">0 B</span>
+              <span id="kpi-s2-extra">Port TX: 0 pkts</span>
+            </div>
+          </div>
+
+          <div id="card-s3" class="kpi slow">
+            <div class="kpi-top">
+              <span class="kpi-name">s3 &bull; Nhánh dưới (Dự phòng)</span>
+              <span class="kpi-spec">10 Mbps &bull; 40ms</span>
+            </div>
+            <div class="kpi-main">
+              <span id="kpi-s3-pkts" class="kpi-val">0 pkts</span>
+              <span id="kpi-s3-delta" class="delta-badge slow">+0 pkts</span>
+            </div>
+            <div class="kpi-sub">
+              <span id="kpi-s3-bytes">0 B</span>
+              <span id="kpi-s3-extra">Port TX: 0 pkts</span>
+            </div>
+          </div>
+        </div>
+
+        <div class="ratio-wrap">
+          <div class="ratio-bar" title="Tỉ lệ phân bổ lưu lượng giữa s2 (xanh) và s3 (vàng)">
+            <div id="bar-s2" class="ratio-s2" style="width: 50%"></div>
+            <div id="bar-s3" class="ratio-s3" style="width: 50%"></div>
+          </div>
+          <div class="ratio-labels">
+            <span id="ratio-lbl-s2">s2: 50%</span>
+            <span id="ratio-lbl-s3">s3: 50%</span>
+          </div>
+        </div>
+      </section>
+
+      <!-- CỘT PHẢI: BẢNG ĐIỀU KHIỂN 2 TAB THEO KỊCH BẢN DEMO -->
+      <section class="card">
+        <div class="tabs" role="tablist">
+          <button id="ctrl-tab-btn-policy" class="tab-btn active" onclick="switchCtrlTab('policy')">
+            Định tuyến &amp; Failover
+          </button>
+          <button id="ctrl-tab-btn-block" class="tab-btn" onclick="switchCtrlTab('block')">
+            Chặn luồng <span id="tab-block-count" class="tab-count zero">0</span>
+          </button>
+        </div>
+
+        <!-- TAB 1: POLICY ROUTING & FAILOVER -->
+        <div id="ctrl-pane-policy" class="tab-pane active">
+          <div class="ctrl-box">
+            <div class="ctrl-box-hdr">
+              <strong>Policy Routing (priority 40000)</strong>
+              <span id="policy-pill" class="pill">TẮT (fwd)</span>
+            </div>
+            <div class="btn-row">
+              <button class="btn-primary" style="flex:1;" onclick="callApi('/api/policy/apply', {})">Áp dụng Policy Routing</button>
+              <button onclick="callApi('/api/policy/clear', {})">Gỡ về fwd</button>
+            </div>
+          </div>
+
+          <div class="ctrl-box">
+            <div class="ctrl-box-hdr">
+              <strong>Tự chuyển dự phòng (Failover)</strong>
+              <span id="failover-pill" class="pill">STOPPED</span>
+            </div>
+            <div class="btn-row">
+              <button id="btn-fo-toggle" class="btn-success" style="flex:1;" onclick="toggleFailover()">Bật Failover Watcher</button>
+            </div>
+            <div class="muted">
+              Khi đang bật, gõ <code>link s1 s2 down</code> trong <code>make topo</code> để xem lưu lượng tự chuyển từ <code>s2</code> sang <code>s3</code>.
+            </div>
+          </div>
+
+          <div class="policy-list">
+            <div class="muted" style="font-weight:600; text-transform:uppercase; font-size:11px; letter-spacing:0.4px;">
+              Đường đi hiện tại theo từng nhóm chính sách
+            </div>
+            <div class="policy-row">
+              <div>
+                <div class="p-title">Nhân viên <code>h1</code> &bull; HTTP :80 &amp; ICMP</div>
+                <div class="p-desc">Ưu tiên độ trễ thấp (~25 ms)</div>
+              </div>
+              <div id="branch-priority"><span class="pill">fwd mặc định</span></div>
+            </div>
+            <div class="policy-row">
+              <div>
+                <div class="p-title">Nhân viên <code>h1</code> &bull; Tải nặng iPerf3 :5001</div>
+                <div class="p-desc">Tách lưu lượng lớn sang nhánh phụ</div>
+              </div>
+              <div id="branch-bulk"><span class="pill">fwd mặc định</span></div>
+            </div>
+            <div class="policy-row">
+              <div>
+                <div class="p-title">Nhóm khách <code>h2</code> &bull; Toàn bộ IPv4</div>
+                <div class="p-desc">Giới hạn băng thông &amp; độ trễ (~165 ms)</div>
+              </div>
+              <div id="branch-guest"><span class="pill">fwd mặc định</span></div>
+            </div>
+          </div>
+        </div>
+
+        <!-- TAB 2: CHẶN / GỠ CHẶN LUỒNG -->
+        <div id="ctrl-pane-block" class="tab-pane">
+          <div class="ctrl-box">
+            <div class="ctrl-box-hdr">
+              <strong>Kịch bản chặn nhanh (priority 50000)</strong>
+              <button class="btn-sm btn-ghost" onclick="callApi('/api/unblock', {target: 'all'})">Gỡ tất cả</button>
+            </div>
+            <div class="btn-row">
+              <button class="btn-warn" style="flex:1;" onclick="presetBlock('h2', 'h3', '', '')">Chặn h2 &rarr; h3 (L3)</button>
+              <button class="btn-warn" style="flex:1;" onclick="presetBlock('h1', 'h3', 'tcp', 80)">Chặn HTTP h1 &rarr; h3:80</button>
+            </div>
+          </div>
+
+          <div class="table-scroll" style="max-height: 195px;">
+            <table>
+              <thead>
+                <tr>
+                  <th>SW</th>
+                  <th>Luật chặn (DROP)</th>
+                  <th class="num">Pkts</th>
+                  <th class="num">Gỡ</th>
+                </tr>
+              </thead>
+              <tbody id="blocks-body">
+                <tr><td colspan="4" class="muted">Hiện không có luật chặn nào.</td></tr>
+              </tbody>
+            </table>
+          </div>
+
+          <details class="custom-block">
+            <summary>+ Tạo luật chặn tùy chỉnh (IP / giao thức / cổng / 2 chiều)</summary>
+            <form onsubmit="submitBlock(event)">
+              <div class="form-grid">
+                <label class="field">
+                  Nguồn (src)
+                  <select id="blk-src">
+                    <option value="h2">h2 (10.0.0.2)</option>
+                    <option value="h1">h1 (10.0.0.1)</option>
+                    <option value="h3">h3 (10.0.0.3)</option>
+                    <option value="h4">h4 (10.0.0.4)</option>
+                  </select>
+                </label>
+                <label class="field">
+                  Đích (dst)
+                  <select id="blk-dst">
+                    <option value="h3">h3 (10.0.0.3)</option>
+                    <option value="h4">h4 (10.0.0.4)</option>
+                    <option value="h1">h1 (10.0.0.1)</option>
+                    <option value="h2">h2 (10.0.0.2)</option>
+                  </select>
+                </label>
+                <label class="field">
+                  Giao thức
+                  <select id="blk-proto">
+                    <option value="">Tất cả IPv4</option>
+                    <option value="icmp">ICMP (ping)</option>
+                    <option value="tcp">TCP</option>
+                    <option value="udp">UDP</option>
+                  </select>
+                </label>
+                <label class="field">
+                  Cổng đích
+                  <input id="blk-dport" type="number" min="1" max="65535" placeholder="vd: 80, 5001" />
+                </label>
+              </div>
+              <div class="btn-row" style="margin-top: 10px; justify-content: space-between;">
+                <label class="check-inline">
+                  <input id="blk-bidir" type="checkbox" /> Chặn 2 chiều
+                </label>
+                <button type="submit" class="btn-danger btn-sm">Cài luật DROP</button>
+              </div>
+            </form>
+          </details>
+        </div>
+      </section>
+    </div>
+
+    <!-- HÀNG DƯỚI: 2 TAB GỌN (CHI TIẾT FLOW s2/s3 | NHẬT KÝ SỰ KIỆN) -->
+    <section class="card">
+      <div class="card-hdr" style="flex-wrap:wrap;">
+        <div class="tabs" style="width: auto;">
+          <button id="bot-tab-btn-flows" class="tab-btn active" onclick="switchBotTab('flows')" style="flex:none; padding:5px 14px;">
+            Chi tiết Flow Policy (s2 / s3)
+          </button>
+          <button id="bot-tab-btn-logs" class="tab-btn" onclick="switchBotTab('logs')" style="flex:none; padding:5px 14px;">
+            Nhật ký sự kiện <span id="tab-log-count" class="tab-count zero">0</span>
+          </button>
+        </div>
+
+        <div id="flow-filters" class="filter-row">
+          <button class="chip active" onclick="setFlowFilter('all', this)">Tất cả</button>
+          <button class="chip" onclick="setFlowFilter('active', this)">Có lưu lượng (&gt;0)</button>
+          <button class="chip" onclick="setFlowFilter('s2', this)">Chỉ s2</button>
+          <button class="chip" onclick="setFlowFilter('s3', this)">Chỉ s3</button>
+        </div>
+        <button id="btn-clear-logs" class="btn-sm btn-ghost" style="display:none;" onclick="callApi('/api/events/clear', {})">Xóa log</button>
+      </div>
+
+      <div id="bot-pane-flows" class="tab-pane active">
+        <div class="table-scroll">
+          <table>
+            <thead>
+              <tr>
+                <th>Switch</th>
+                <th>Action</th>
+                <th>Match (OpenFlow 1.3 Selector)</th>
+                <th class="num">Packets</th>
+                <th class="num">Bytes</th>
+              </tr>
+            </thead>
+            <tbody id="evidence-body">
+              <tr><td colspan="5" class="muted">Bật Policy Routing để xem chi tiết từng flow trên s2 &amp; s3.</td></tr>
+            </tbody>
+          </table>
+        </div>
+      </div>
+
+      <div id="bot-pane-logs" class="tab-pane">
+        <div id="event-log" class="log-box">
+          <div class="muted">Chưa có sự kiện nào.</div>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <div id="toast" class="toast"></div>
+
+  <script>
+    let currentFailoverRunning = false;
+    let pollTimer = null;
+    let flowFilter = "all";
+    let lastSnapshot = null;
+
+    function fmtBytes(b) {
+      if (b >= 1048576) return (b / 1048576).toFixed(2) + " MB";
+      if (b >= 1024) return (b / 1024).toFixed(1) + " KB";
+      return b + " B";
+    }
+
+    function escapeHtml(s) {
+      return String(s ?? "")
+        .replaceAll("&", "&amp;")
+        .replaceAll("<", "&lt;")
+        .replaceAll(">", "&gt;")
+        .replaceAll('"', "&quot;");
+    }
+
+    function showToast(msg, isErr = false) {
+      const el = document.getElementById("toast");
+      el.textContent = msg;
+      el.className = "toast show" + (isErr ? " err" : "");
+      clearTimeout(el._t);
+      el._t = setTimeout(() => { el.className = "toast"; }, 2800);
+    }
+
+    function switchCtrlTab(tab) {
+      ["policy", "block"].forEach(k => {
+        document.getElementById("ctrl-tab-btn-" + k).classList.toggle("active", k === tab);
+        document.getElementById("ctrl-pane-" + k).classList.toggle("active", k === tab);
+      });
+    }
+
+    function switchBotTab(tab) {
+      ["flows", "logs"].forEach(k => {
+        document.getElementById("bot-tab-btn-" + k).classList.toggle("active", k === tab);
+        document.getElementById("bot-pane-" + k).classList.toggle("active", k === tab);
+      });
+      document.getElementById("flow-filters").style.display = tab === "flows" ? "flex" : "none";
+      document.getElementById("btn-clear-logs").style.display = tab === "logs" ? "inline-flex" : "none";
+    }
+
+    function setFlowFilter(mode, btn) {
+      flowFilter = mode;
+      document.querySelectorAll("#flow-filters .chip").forEach(el => el.classList.remove("active"));
+      btn.classList.add("active");
+      if (lastSnapshot && lastSnapshot.connected) {
+        renderFlowTable(lastSnapshot.evidence);
+      }
+    }
+
+    async function callApi(url, body = {}) {
+      try {
+        const resp = await fetch(url, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify(body),
+        });
+        const data = await resp.json();
+        if (!resp.ok || data.ok === false) {
+          showToast(data.error || ("HTTP " + resp.status), true);
+        } else {
+          showToast("Đã cập nhật thành công");
+        }
+      } catch (err) {
+        showToast("Lỗi kết nối Web UI: " + err.message, true);
+      }
+      await refreshState();
+    }
+
+    function presetBlock(src, dst, proto, dport) {
+      callApi("/api/block", {
+        src,
+        dst,
+        proto: proto || null,
+        dport: dport || null,
+        bidirectional: false,
+      });
+    }
+
+    function submitBlock(e) {
+      e.preventDefault();
+      const src = document.getElementById("blk-src").value;
+      const dst = document.getElementById("blk-dst").value;
+      const proto = document.getElementById("blk-proto").value;
+      const dport = document.getElementById("blk-dport").value;
+      const bidirectional = document.getElementById("blk-bidir").checked;
+      callApi("/api/block", {
+        src,
+        dst,
+        proto: proto || null,
+        dport: dport ? Number(dport) : null,
+        bidirectional,
+      });
+    }
+
+    function toggleFailover() {
+      callApi(currentFailoverRunning ? "/api/failover/stop" : "/api/failover/start", {});
+    }
+
+    function renderBranchPill(branch, isFallback) {
+      if (!branch) return '<span class="pill">fwd mặc định</span>';
+      if (isFallback) return `<span class="pill warn">Dự phòng ${branch}</span>`;
+      return branch === "s2"
+        ? '<span class="pill ok">Nhánh trên s2</span>'
+        : '<span class="pill info">Nhánh dưới s3</span>';
+    }
+
+    function renderFlowTable(ev) {
+      const s2Flows = (ev.branches.s2.flows || []).map(f => ({ sw: "s2", ...f }));
+      const s3Flows = (ev.branches.s3.flows || []).map(f => ({ sw: "s3", ...f }));
+      let rows = [...s2Flows, ...s3Flows];
+      if (flowFilter === "active") rows = rows.filter(r => r.packets > 0);
+      else if (flowFilter === "s2") rows = s2Flows;
+      else if (flowFilter === "s3") rows = s3Flows;
+
+      const body = document.getElementById("evidence-body");
+      if (!rows.length) {
+        body.innerHTML = '<tr><td colspan="5" class="muted">Không có flow phù hợp bộ lọc (bật Policy Routing và gửi lưu lượng để xem bộ đếm).</td></tr>';
+        return;
+      }
+      body.innerHTML = rows.map(f => `
+        <tr class="${f.packets > 0 ? "hit" : ""}">
+          <td><strong>${escapeHtml(f.sw)}</strong></td>
+          <td><code>${escapeHtml(f.action)}</code></td>
+          <td><code>${escapeHtml(f.match)}</code></td>
+          <td class="num"><strong>${f.packets}</strong></td>
+          <td class="num">${fmtBytes(f.bytes)}</td>
+        </tr>
+      `).join("");
+    }
+
+    function renderEvents(events) {
+      const countEl = document.getElementById("tab-log-count");
+      countEl.textContent = events.length;
+      countEl.className = "tab-count" + (events.length ? "" : " zero");
+
+      if (events.length) {
+        const latest = events[0];
+        const tPill = document.getElementById("ticker-pill");
+        const cls = latest.level === "warn" ? "warn" : latest.level === "error" ? "err" : latest.level === "ok" ? "ok" : "info";
+        tPill.className = "pill " + cls;
+        tPill.textContent = latest.source || "SỰ KIỆN";
+        document.getElementById("ticker-msg").textContent = `[${latest.time}] ${latest.message}`;
+      }
+
+      const box = document.getElementById("event-log");
+      if (!events.length) {
+        box.innerHTML = '<div class="muted">Chưa có sự kiện nào.</div>';
+        return;
+      }
+      box.innerHTML = events.map(e => `
+        <div class="log-line">
+          <span class="log-time">[${escapeHtml(e.time)}]</span>
+          <span class="log-tag log-${escapeHtml(e.level)}">${escapeHtml(e.source || "LOG")}</span>
+          <span>${escapeHtml(e.message)}</span>
+        </div>
+      `).join("");
+    }
+
+    function renderState(data) {
+      lastSnapshot = data;
+      document.getElementById("sync-time").textContent = data.timestamp || "--:--:--";
+      const onosPill = document.getElementById("onos-pill");
+      const alertBanner = document.getElementById("alert-banner");
+
+      renderEvents(data.events || []);
+
+      if (!data.connected) {
+        onosPill.className = "pill err";
+        onosPill.innerHTML = '<span class="dot"></span> ONOS Mất kết nối';
+        alertBanner.className = "banner err show";
+        alertBanner.textContent = data.error || "Không kết nối được ONOS tại http://127.0.0.1:8181.";
+        return;
+      }
+
+      onosPill.className = "pill ok";
+      onosPill.innerHTML = '<span class="dot"></span> ONOS OK';
+
+      const st = data.status;
+      const health = data.health;
+      const ev = data.evidence;
+      const fo = data.failover;
+      const blocks = data.blocks || [];
+
+      const swMap = {};
+      (st.switches || []).forEach(s => { swMap[s.name] = s.available; });
+      const swUpCount = Object.values(swMap).filter(Boolean).length;
+      document.getElementById("topo-summary").textContent =
+        `${swUpCount}/${st.switches.length} switches • ${st.active_links}/${st.total_links} directed links • ${(st.hosts || []).length} hosts`;
+
+      if (swUpCount < 4) {
+        alertBanner.className = "banner warn show";
+        alertBanner.textContent =
+          `ONOS đã sẵn sàng nhưng hiện có ${swUpCount}/4 switch online. Hãy chạy \`make topo\` ở một terminal khác để dựng topology hình thoi.`;
+      } else {
+        alertBanner.className = "banner";
+      }
+
+      // Header summary pills
+      const heroMode = document.getElementById("hero-mode-pill");
+      if (fo.mode && fo.mode.startsWith("FAILOVER")) {
+        heroMode.className = "pill warn";
+        heroMode.innerHTML = `<span class="dot"></span> ${escapeHtml(fo.mode)}`;
+      } else if (health.policy_active) {
+        heroMode.className = "pill ok";
+        heroMode.innerHTML = '<span class="dot"></span> Chế độ: Policy Routing';
+      } else {
+        heroMode.className = "pill info";
+        heroMode.innerHTML = '<span class="dot"></span> Chế độ: Mặc định (fwd)';
+      }
+
+      const heroBlk = document.getElementById("hero-block-pill");
+      heroBlk.className = blocks.length ? "pill err" : "pill";
+      heroBlk.innerHTML = `<span class="dot"></span> Chặn: ${blocks.length}`;
+
+      // Switches & Links SVG
+      const s2Up = !!health.branches_up.s2;
+      const s3Up = !!health.branches_up.s3;
+      const isFoS3 = health.policy_active && health.current_fast_branch === "s3";
+
+      ["s1", "s2", "s3", "s4"].forEach(name => {
+        const el = document.getElementById("sw-" + name);
+        if (!el) return;
+        const up = name === "s2" ? (swMap.s2 && s2Up) : name === "s3" ? (swMap.s3 && s3Up) : !!swMap[name];
+        el.classList.toggle("down", !up);
+      });
+
+      const links = health.links || {};
+      ["s1-s2", "s2-s4", "s1-s3", "s3-s4"].forEach(k => {
+        const line = document.getElementById("lnk-" + k);
+        const bg = document.getElementById("pill-bg-" + k);
+        const lbl = document.getElementById("lbl-" + k);
+        const up = !!links[k];
+        const isLower = k.includes("s3");
+
+        line.classList.remove("up", "up-slow", "up-fallback", "down");
+        if (!up) {
+          line.classList.add("down");
+        } else if (isLower && isFoS3) {
+          line.classList.add("up-fallback");
+        } else {
+          line.classList.add("up");
+        }
+
+        const color = !up ? "#f87171" : (isLower && isFoS3) ? "#fbbf24" : "#34d399";
+        bg.setAttribute("stroke", color);
+        lbl.setAttribute("fill", color);
+        lbl.textContent = up ? `${k} UP` : `${k} DOWN`;
+      });
+
+      // Chọn số liệu hiển thị thông minh theo chế độ (đều thuần lưu lượng dữ liệu, 0% nhiễu LLDP):
+      // - Policy BẬT: dùng Session Policy Packets (giữ nguyên số trên s2 khi đứt link)
+      // - Policy TẮT: dùng Session Fwd Packets (giữ nguyên số ngay cả khi flow fwd hết idleTimeout=10s)
+      const s2 = ev.branches.s2;
+      const s3 = ev.branches.s3;
+      const usePolicy = !!health.policy_active;
+
+      const modePill = document.getElementById("counter-mode-pill");
+      modePill.className = usePolicy ? "pill ok" : "pill info";
+      modePill.textContent = usePolicy ? "Đếm: Flow Policy (tích lũy)" : "Đếm: Flow fwd (tích lũy)";
+
+      const s2MainPkts = usePolicy ? s2.session_policy_packets : s2.session_fwd_packets;
+      const s2MainBytes = usePolicy ? s2.session_policy_bytes : s2.session_fwd_bytes;
+      const s2Delta = usePolicy ? s2.recent_policy_delta : s2.recent_fwd_delta;
+
+      const s3MainPkts = usePolicy ? s3.session_policy_packets : s3.session_fwd_packets;
+      const s3MainBytes = usePolicy ? s3.session_policy_bytes : s3.session_fwd_bytes;
+      const s3Delta = usePolicy ? s3.recent_policy_delta : s3.recent_fwd_delta;
+
+      document.getElementById("svg-s2-pkts").textContent = `${s2MainPkts} pkts`;
+      document.getElementById("svg-s3-pkts").textContent = `${s3MainPkts} pkts`;
+      document.getElementById("svg-s2-tag").textContent = !s2Up ? "Mất liên kết (Down)" : "Nhánh ưu tiên";
+      document.getElementById("svg-s2-tag").setAttribute("fill", !s2Up ? "#f87171" : "#34d399");
+      document.getElementById("svg-s3-tag").textContent = !s3Up ? "Mất liên kết (Down)" : isFoS3 ? "Đang chạy dự phòng" : "Thường / Dự phòng";
+      document.getElementById("svg-s3-tag").setAttribute("fill", !s3Up ? "#f87171" : "#fbbf24");
+
+      document.getElementById("pulse-s2").classList.toggle("active", s2Up && s2Delta > 0);
+      document.getElementById("pulse-s3").classList.toggle("active", s3Up && s3Delta > 0);
+
+      // KPI Cards s2 & s3
+      const cardS2 = document.getElementById("card-s2");
+      const cardS3 = document.getElementById("card-s3");
+      cardS2.classList.toggle("branch-down", !s2Up);
+      cardS2.classList.toggle("pulse-fast", s2Up && s2Delta > 0);
+      cardS3.classList.toggle("branch-down", !s3Up);
+      cardS3.classList.toggle("pulse-slow", s3Up && s3Delta > 0);
+
+      document.getElementById("kpi-s2-pkts").textContent = `${s2MainPkts} pkts`;
+      document.getElementById("kpi-s2-bytes").textContent = fmtBytes(s2MainBytes);
+      document.getElementById("kpi-s2-extra").textContent = usePolicy
+        ? `${s2.policy_flow_count} flows • Port TX: ${s2.session_port_packets}`
+        : `${s2.fwd_flow_count} fwd flows • Port TX: ${s2.session_port_packets}`;
+
+      const d2 = document.getElementById("kpi-s2-delta");
+      if (!s2Up) {
+        d2.className = "delta-badge down";
+        d2.textContent = "Link Down";
+      } else if (s2Delta > 0) {
+        d2.className = "delta-badge fast show";
+        d2.textContent = `+${s2Delta} pkts`;
+      } else {
+        d2.className = "delta-badge fast";
+        d2.textContent = "";
+      }
+
+      document.getElementById("kpi-s3-pkts").textContent = `${s3MainPkts} pkts`;
+      document.getElementById("kpi-s3-bytes").textContent = fmtBytes(s3MainBytes);
+      document.getElementById("kpi-s3-extra").textContent = usePolicy
+        ? `${s3.policy_flow_count} flows • Port TX: ${s3.session_port_packets}`
+        : `${s3.fwd_flow_count} fwd flows • Port TX: ${s3.session_port_packets}`;
+
+      const d3 = document.getElementById("kpi-s3-delta");
+      if (!s3Up) {
+        d3.className = "delta-badge down";
+        d3.textContent = "Link Down";
+      } else if (s3Delta > 0) {
+        d3.className = "delta-badge slow show";
+        d3.textContent = isFoS3 ? `+${s3Delta} pkts (dự phòng)` : `+${s3Delta} pkts`;
+      } else {
+        d3.className = "delta-badge slow";
+        d3.textContent = "";
+      }
+
+      const total = s2MainPkts + s3MainPkts;
+      const pctS2 = total > 0 ? Math.round((s2MainPkts / total) * 100) : 50;
+      const pctS3 = 100 - pctS2;
+      document.getElementById("bar-s2").style.width = pctS2 + "%";
+      document.getElementById("bar-s3").style.width = pctS3 + "%";
+      document.getElementById("ratio-lbl-s2").textContent = `s2: ${pctS2}% (${s2MainPkts} pkts)`;
+      document.getElementById("ratio-lbl-s3").textContent = `s3: ${pctS3}% (${s3MainPkts} pkts)`;
+
+      // Control Tab 1: Policy & Failover
+      const polPill = document.getElementById("policy-pill");
+      if (health.policy_active) {
+        polPill.className = "pill ok";
+        polPill.innerHTML = `<span class="dot"></span> BẬT (${st.policy_flow_count} flows)`;
+      } else {
+        polPill.className = "pill";
+        polPill.innerHTML = '<span class="dot"></span> TẮT (fwd)';
+      }
+
+      currentFailoverRunning = !!fo.running;
+      const foBtn = document.getElementById("btn-fo-toggle");
+      foBtn.textContent = currentFailoverRunning ? "Tắt Failover Watcher" : "Bật Failover Watcher";
+      foBtn.className = currentFailoverRunning ? "btn-warn" : "btn-success";
+
+      const foPill = document.getElementById("failover-pill");
+      let foCls = "pill";
+      if (fo.mode === "NORMAL") foCls = "pill ok";
+      else if (fo.mode && fo.mode.startsWith("FAILOVER")) foCls = "pill warn";
+      else if (fo.mode === "BOTH_DOWN" || fo.mode === "ERROR") foCls = "pill err";
+      else if (fo.running) foCls = "pill info";
+      foPill.className = foCls;
+      foPill.innerHTML = `<span class="dot"></span> ${escapeHtml(fo.mode)}`;
+
+      const fastBr = health.current_fast_branch;
+      const slowBr = health.current_slow_branch;
+      document.getElementById("branch-priority").innerHTML = renderBranchPill(fastBr, fastBr === "s3");
+      document.getElementById("branch-bulk").innerHTML = renderBranchPill(slowBr, slowBr === "s2");
+      document.getElementById("branch-guest").innerHTML = renderBranchPill(slowBr, slowBr === "s2");
+
+      // Control Tab 2: Blocks
+      const blkBadge = document.getElementById("tab-block-count");
+      blkBadge.textContent = blocks.length;
+      blkBadge.className = "tab-count" + (blocks.length ? "" : " zero");
+
+      const blkBody = document.getElementById("blocks-body");
+      if (!blocks.length) {
+        blkBody.innerHTML = '<tr><td colspan="4" class="muted">Hiện không có luật chặn nào.</td></tr>';
+      } else {
+        blkBody.innerHTML = blocks.map(r => `
+          <tr class="${r.packets > 0 ? "hit" : ""}">
+            <td><strong>${escapeHtml(r.switch)}</strong></td>
+            <td><code>${escapeHtml(r.match)}</code></td>
+            <td class="num"><strong>${r.packets}</strong></td>
+            <td class="num">
+              <button class="btn-sm" onclick="callApi('/api/unblock', {target: '${escapeHtml(r.flow_id)}'})">Gỡ</button>
+            </td>
+          </tr>
+        `).join("");
+      }
+
+      // Bottom Flow Table
+      renderFlowTable(ev);
+    }
+
+    async function refreshState() {
+      try {
+        const resp = await fetch("/api/state", { cache: "no-store" });
+        const data = await resp.json();
+        renderState(data);
+      } catch (err) {
+        renderState({ connected: false, error: "Không gọi được Web UI server: " + err.message, events: [] });
+      }
+    }
+
+    function setupPolling() {
+      if (pollTimer) clearInterval(pollTimer);
+      if (document.getElementById("auto-refresh").checked) {
+        pollTimer = setInterval(refreshState, 2000);
+      }
+    }
+
+    document.getElementById("auto-refresh").addEventListener("change", setupPolling);
+    refreshState();
+    setupPolling();
+  </script>
+</body>
+</html>

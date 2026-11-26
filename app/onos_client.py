@@ -176,6 +176,7 @@ class ONOSClient:
         params: dict[str, Any] | None = None,
         json_body: dict[str, Any] | None = None,
         allow_404: bool = False,
+        return_status: bool = False,
     ) -> Any:
         url = f"{self.base_url}/{path.lstrip('/')}"
         try:
@@ -193,15 +194,16 @@ class ONOSClient:
             ) from exc
 
         if allow_404 and resp.status_code == 404:
-            return None
+            return (404, None) if return_status else None
 
         if not resp.ok:
             detail = resp.text.strip()[:300]
             raise ONOSError(f"ONOS REST {method} {path} trả về HTTP {resp.status_code}: {detail}")
 
         if resp.status_code == 204 or not resp.content:
-            return None
-        return resp.json()
+            return (resp.status_code, None) if return_status else None
+        payload = resp.json()
+        return (resp.status_code, payload) if return_status else payload
 
     # ── Topology & Inventory ────────────────────────────────────────────────
 
@@ -222,6 +224,14 @@ class ONOSClient:
     def get_hosts(self) -> list[dict[str, Any]]:
         data = self._request("GET", "/hosts") or {}
         return data.get("hosts", [])
+
+    def get_port_stats(self, device_id: str) -> list[dict[str, Any]]:
+        """Lấy bộ đếm vật lý theo cổng từ /onos/v1/statistics/ports/{deviceId}."""
+        data = self._request("GET", f"/statistics/ports/{device_id}", allow_404=True) or {}
+        stats = data.get("statistics") or []
+        if not stats:
+            return []
+        return stats[0].get("ports") or []
 
     # ── Flow Rules ──────────────────────────────────────────────────────────
 
@@ -254,9 +264,13 @@ class ONOSClient:
 
     def delete_flow(self, device_id: str, flow_id: str) -> bool:
         """Xóa một flow cụ thể theo deviceId và flowId. Trả False nếu không tồn tại."""
-        res = self._request("DELETE", f"/flows/{device_id}/{flow_id}", allow_404=True)
-        # DELETE thành công trả 204 (None); để phân biệt 204 vs 404 kiểm tra trực tiếp nếu cần
-        return res is None
+        status, _ = self._request(
+            "DELETE",
+            f"/flows/{device_id}/{flow_id}",
+            allow_404=True,
+            return_status=True,
+        )
+        return status != 404
 
     def delete_flows_by_app(self, app_id: str) -> None:
         """Xóa toàn bộ flow thuộc appId; bỏ qua nhẹ nhàng nếu appId chưa tồn tại."""
