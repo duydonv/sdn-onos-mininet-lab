@@ -8,7 +8,10 @@ Ví dụ sử dụng (chạy trên máy thật Ubuntu hoặc bên trong containe
   python3 app/sdnctl.py block --src h1 --dst h3 --proto tcp --dport 80
   python3 app/sdnctl.py blocks
   python3 app/sdnctl.py unblock 1
-  python3 app/sdnctl.py unblock all
+  python3 app/sdnctl.py policy apply
+  python3 app/sdnctl.py policy list --switch s2
+  python3 app/sdnctl.py evidence
+  python3 app/sdnctl.py policy clear
   python3 app/sdnctl.py reset
 """
 
@@ -114,6 +117,89 @@ def cmd_unblock(engine: PolicyEngine, args: argparse.Namespace) -> int:
     return 0
 
 
+def cmd_policy_apply(engine: PolicyEngine, args: argparse.Namespace) -> int:
+    result = engine.apply_policy(
+        fast_branch=args.fast_branch,
+        slow_branch=args.slow_branch,
+    )
+    if args.json:
+        print(json.dumps(result, indent=2, ensure_ascii=False))
+        return 0
+
+    print(
+        f"[OK] Đã áp dụng Policy Routing (priority={result['priority']}, "
+        f"appId={result['app_id']}): {result['installed_flows']} flow (đủ 2 chiều)."
+    )
+    if result["removed_obsolete"]:
+        print(f"     Đã dọn {result['removed_obsolete']} flow nhánh cũ không còn dùng.")
+    for p in result["policies"]:
+        svc = f"{p['proto'].upper()}:{p['dport']}" if p["dport"] else p["proto"].upper()
+        print(f"  - [{p['group']:<8}] {p['src']} <-> {p['dst']} ({svc:<8}) => nhánh {p['branch']}")
+    return 0
+
+
+def cmd_policy_clear(engine: PolicyEngine, args: argparse.Namespace) -> int:
+    removed = engine.clear_policy()
+    if args.json:
+        print(json.dumps({"removed_policies": removed}, indent=2, ensure_ascii=False))
+        return 0
+
+    print(f"[OK] Đã gỡ {removed} flow Policy Routing (org.sdnlab.policy). Mạng quay về fwd mặc định.")
+    return 0
+
+
+def cmd_policy_list(engine: PolicyEngine, args: argparse.Namespace) -> int:
+    flows = engine.list_policies(switch=args.switch)
+    if args.json:
+        print(json.dumps(flows, indent=2, ensure_ascii=False))
+        return 0
+
+    if not flows:
+        print("Hiện chưa có flow Policy Routing nào (org.sdnlab.policy).")
+        return 0
+
+    print(
+        f"{'#':<3} {'Switch':<6} {'Prio':<6} {'State':<11} {'Action':<7} "
+        f"{'Pkts':>7} {'Bytes':>10}  {'Match'}"
+    )
+    print("-" * 105)
+    for r in flows:
+        print(
+            f"{r['index']:<3} {r['switch']:<6} {r['priority']:<6} {r['state']:<11} "
+            f"{r['action']:<7} {r['packets']:>7} {r['bytes']:>10}  {r['match']}"
+        )
+    return 0
+
+
+def cmd_evidence(engine: PolicyEngine, args: argparse.Namespace) -> int:
+    data = engine.get_evidence()
+    if args.json:
+        print(json.dumps(data, indent=2, ensure_ascii=False))
+        return 0
+
+    state_label = "ĐANG BẬT (org.sdnlab.policy)" if data["policy_active"] else "CHƯA BẬT (chỉ có fwd mặc định)"
+    print(f"=== BẰNG CHỨNG ĐỊNH TUYẾN TRÊN SWITCH LÕI s2 vs s3 | Policy: {state_label} ===")
+    print(f"{'Switch':<8} {'Vai trò':<34} {'Policy Flows':>12} {'Policy Pkts':>12} {'Policy Bytes':>13} {'Fwd Pkts':>10}")
+    print("-" * 96)
+    for sw_name in ("s2", "s3"):
+        b = data["branches"][sw_name]
+        print(
+            f"{sw_name:<8} {b['role']:<34} {b['policy_flow_count']:>12} "
+            f"{b['policy_packets']:>12} {b['policy_bytes']:>13} {b['fwd_packets']:>10}"
+        )
+
+    for sw_name in ("s2", "s3"):
+        b = data["branches"][sw_name]
+        print(f"\n-- Chi tiết flow Policy trên {sw_name} ({b['device_id']}) --")
+        if not b["flows"]:
+            print("  (chưa có flow org.sdnlab.policy trên switch này)")
+            continue
+        print(f"  {'Action':<7} {'State':<8} {'Pkts':>8} {'Bytes':>11}  {'Match'}")
+        for f in b["flows"]:
+            print(f"  {f['action']:<7} {f['state']:<8} {f['packets']:>8} {f['bytes']:>11}  {f['match']}")
+    return 0
+
+
 def cmd_reset(engine: PolicyEngine, args: argparse.Namespace) -> int:
     summary = engine.reset_all()
     if args.json:
@@ -159,6 +245,24 @@ def build_parser() -> argparse.ArgumentParser:
     p_unblock = sub.add_parser("unblock", help="Gỡ luật chặn theo số thứ tự (#), flow_id, hoặc 'all'")
     p_unblock.add_argument("target", help="Số thứ tự trong lệnh 'blocks', flow_id (hoặc tiền tố), hoặc 'all'")
     p_unblock.set_defaults(func=cmd_unblock)
+
+    p_policy = sub.add_parser("policy", help="Quản lý định tuyến theo chính sách (Flow Rules, priority=40000)")
+    policy_sub = p_policy.add_subparsers(dest="policy_action", required=True)
+
+    p_pol_apply = policy_sub.add_parser("apply", help="Áp dụng bộ chính sách định tuyến (2 chiều đi/về)")
+    p_pol_apply.add_argument("--fast-branch", choices=["s2", "s3"], default="s2", help="Nhánh cho nhóm ưu tiên (mặc định: s2)")
+    p_pol_apply.add_argument("--slow-branch", choices=["s2", "s3"], default="s3", help="Nhánh cho tải nặng & khách (mặc định: s3)")
+    p_pol_apply.set_defaults(func=cmd_policy_apply)
+
+    p_pol_clear = policy_sub.add_parser("clear", help="Gỡ toàn bộ chính sách định tuyến")
+    p_pol_clear.set_defaults(func=cmd_policy_clear)
+
+    p_pol_list = policy_sub.add_parser("list", help="Liệt kê các flow Policy Routing đang cài")
+    p_pol_list.add_argument("--switch", default=None, help="Lọc theo switch (s1..s4)")
+    p_pol_list.set_defaults(func=cmd_policy_list)
+
+    p_evidence = sub.add_parser("evidence", help="In bảng đối chiếu bộ đếm packets/bytes trên s2 vs s3")
+    p_evidence.set_defaults(func=cmd_evidence)
 
     p_reset = sub.add_parser("reset", help="Xóa toàn bộ luật do app tạo (block + policy)")
     p_reset.set_defaults(func=cmd_reset)

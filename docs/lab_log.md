@@ -70,6 +70,28 @@
    - **Kịch bản L3 (`block --src h2 --dst h3`):** cài flow `DROP` trên `s1` (`priority=50000`, `appId=org.sdnlab.block`); `h2→h3` mất 100% gói (`n_packets=3` trên OVS `s1`), `h1→h3` và `h2→h4` vẫn thông; `unblock 1` khôi phục `h2→h3` thông ngay.
    - **Kịch bản L4 (`block --src h1 --dst h3 --proto tcp --dport 80`):** cài flow `DROP` khớp `tp_dst=80` trên `s1`; `h1 curl http://10.0.0.3/` bị chặn/timeout (`n_packets=3` trên OVS `s1`), trong khi `h1 ping h3` (ICMP) và `h1 iperf3 -c 10.0.0.3 -p 5001` (TCP cổng khác) vẫn thông; `unblock all` khôi phục `curl` OK ngay.
 
+### Mốc 5 (xong 26/11/2026)
+1. Mở rộng `app/policy_engine.py` & `app/sdnctl.py` cho Định tuyến theo chính sách (`priority=40000`, `?appId=org.sdnlab.policy`, chiến lược make-before-break cài đủ 48 flow cho 2 chiều đi/về với đảo `TCP_DST`/`TCP_SRC`):
+   - `policy apply [--fast-branch s2|s3] [--slow-branch s2|s3]`: áp trọn bộ chính sách kết hợp nhóm người dùng (L3) & dịch vụ (L4):
+     - `h1 ↔ h3/h4` (`HTTP TCP 80`, `ICMP`) ⇒ nhánh trên `s2` (50 Mbps, 5 ms).
+     - `h1 ↔ h3/h4` (`iperf3 TCP 5001`) ⇒ nhánh dưới `s3` (10 Mbps, 40 ms).
+     - `h2 ↔ h3/h4` (toàn bộ IPv4 — nhóm khách) ⇒ nhánh dưới `s3`.
+   - `policy list [--switch s1..s4]`, `policy clear`, `evidence` (bảng đối chiếu packets/bytes trực tiếp trên `s2` vs `s3`).
+2. Kiểm chứng tự động toàn bộ Mốc 5 (`scripts/test_policy.sh`):
+   ```bash
+   make test-policy
+   ```
+   - **Trước Policy (`fwd` mặc định):** toàn bộ lưu lượng bị dồn sang `s3` — RTT `h1→h3=165.2 ms`, `h1→h4=165.1 ms`, `h2→h3=165.0 ms`, `h2→h4=164.6 ms`; HTTP `h1→h3=332.5 ms`; `iperf3 h1→h3=7.91 Mbps`.
+   - **Sau `policy apply` (48/48 flow `ADDED`):**
+     - `h1→h3` & `h1→h4` (ICMP): RTT giảm còn **25.1 ms** và **24.8 ms** (đối xứng 2 chiều trên `s2`).
+     - HTTP `h1→h3:80` giảm còn **49.29 ms** (trên `s2`), trong khi cùng truy cập `h3:80` nhưng máy khách `h2→h3:80` là **330.23 ms** (trên `s3`).
+     - Bulk `h1→h3:5001` (`7.91 Mbps`) & nhóm khách `h2→h3/h4` (`165.0 ms`, `7.91 Mbps`) đi trọn nhánh `s3`.
+   - **Bằng chứng `sdnctl.py evidence` (`Fwd Pkts = 0` trên cả `s2`, `s3`):**
+     - `s2`: 8 flow Policy, `78 pkts / 7,589 B` (HTTP chiều đi `dport=80: 25 pkts` = chiều về `sport=80: 25 pkts`; ICMP `28 pkts`; không có lưu lượng `h2` hay `:5001`).
+     - `s3`: 8 flow Policy, `4,187 pkts / 6.15 MB` (Bulk `:5001` đi `1,949 pkts` / về `1,781 pkts`; nhóm khách `h2`: `457 pkts`).
+   - **Chồng lấn ưu tiên (`DROP 50000` > `Policy 40000`):** bật song song chặn `h2→h3` và `h1→h3:80` khi Policy đang chạy ⇒ cả 2 bị chặn 100%, trong khi `h1→h3` (ICMP, `25.0 ms` trên `s2`) và `h2→h4` (`164.7 ms` trên `s3`) vẫn bình thường; `unblock all` khôi phục ngay.
+   - Đã xuất bảng số liệu báo cáo tại `docs/evidence/policy_measurements.md`.
+
 ## Lỗi gặp phải / hạn chế
 
 | Ngày | Hiện tượng | Nguyên nhân | Cách xử lý |
