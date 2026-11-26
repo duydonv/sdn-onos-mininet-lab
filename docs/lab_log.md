@@ -58,6 +58,18 @@
    - `TCLink` áp dụng đúng `htb + netem` (`delay 5ms` trên `s1-eth3`, `delay 40ms` trên `s1-eth4`).
    - Dịch vụ nền OK: `h1 curl http://10.0.0.3/` trả về `SDN Lab Web Server - h3 (10.0.0.3)`; `iperf3` (`h1→h3:5001` và `h2→h4:5001`, 3s) đạt `7.39 Mbits/sec` (đều đi qua nhánh `s3` 10 Mbps).
 
+### Mốc 4 (xong 26/11/2026)
+1. Xây dựng kiến trúc lõi + CLI điều khiển ONOS REST API:
+   - `app/onos_client.py`: giao tiếp `/onos/v1/{devices,links,hosts,flows}`, truyền `appId` qua query string (`?appId=org.sdnlab.block`), tạo selector/treatment OpenFlow 1.3.
+   - `app/policy_engine.py`: giải tên host (`h1..h4` ↔ IPv4), tự tìm switch biên nguồn từ ONOS `/hosts` (fallback theo sơ đồ cố định), cài/gỡ luật `DROP` (`priority=50000`, hỗ trợ cả chặn 2 chiều đảo `TCP_DST`/`TCP_SRC`).
+   - `app/sdnctl.py`: CLI điều khiển tập trung (`status`, `block`, `blocks`, `unblock <#|flow_id|all>`, `reset`, hỗ trợ `--json`).
+2. Kiểm chứng tự động toàn bộ Mốc 4 (`scripts/test_blocking.sh`):
+   ```bash
+   make test-block
+   ```
+   - **Kịch bản L3 (`block --src h2 --dst h3`):** cài flow `DROP` trên `s1` (`priority=50000`, `appId=org.sdnlab.block`); `h2→h3` mất 100% gói (`n_packets=3` trên OVS `s1`), `h1→h3` và `h2→h4` vẫn thông; `unblock 1` khôi phục `h2→h3` thông ngay.
+   - **Kịch bản L4 (`block --src h1 --dst h3 --proto tcp --dport 80`):** cài flow `DROP` khớp `tp_dst=80` trên `s1`; `h1 curl http://10.0.0.3/` bị chặn/timeout (`n_packets=3` trên OVS `s1`), trong khi `h1 ping h3` (ICMP) và `h1 iperf3 -c 10.0.0.3 -p 5001` (TCP cổng khác) vẫn thông; `unblock all` khôi phục `curl` OK ngay.
+
 ## Lỗi gặp phải / hạn chế
 
 | Ngày | Hiện tượng | Nguyên nhân | Cách xử lý |
@@ -69,3 +81,4 @@
 | 26/11/2026 | Rủi ro bão multicast IPv6 (`33:33:...`) ngắn và nhiễu Wireshark khi bật topo hình thoi có vòng lặp L2 (`s1-s2-s4-s3-s1`) | Interface Linux tự phát multicast IPv6 ngay khi bật, trong khi `org.onosproject.fwd` chưa học xong vòng lặp qua LLDP trong 2–3 giây đầu | Tắt IPv6 (`disable_ipv6=1`) riêng trên host Mininet & interface switch (`s1..s4`, `sX-ethY`), và chờ ONOS nhận đủ 8 directed links `ACTIVE` trước khi phát lưu lượng |
 | 26/11/2026 | Dưới `org.onosproject.fwd` mặc định, cả `h1→h3` lẫn `h2→h4` đều bị dồn sang nhánh chậm `s3` (`164.2 ms`, `7.39 Mbps`), bỏ phí nhánh nhanh `s2` (`50 Mbps`, `5 ms`) | `fwd` chỉ chọn đường ngắn nhất theo số chặng (hop count bằng nhau = 2 hop), không xét băng thông/độ trễ hay loại dịch vụ | Hạn chế cố hữu của chuyển tiếp reactive cơ bản — động lực trực tiếp cho ứng dụng Policy Routing (Mốc 5) |
 | 26/11/2026 | Mininet `TCLink` in cảnh báo `Warning: sch_htb: quantum of class 50001 is big` trên các link ≥ 50 Mbps | Mininet mặc định đặt `r2q=10` khi khởi tạo `tc htb`, làm `quantum` vượt ngưỡng khuyến nghị của kernel | Cảnh báo vô hại (băng thông/độ trễ vẫn áp đúng `htb + netem`); giữ cấu hình chuẩn và cung cấp cờ `--no-tc` khi cần chạy gọn |
+| 26/11/2026 | Khi đọc lại flow `DROP` từ ONOS 2.7.0 (`GET /onos/v1/flows`), trường `treatment.instructions` trả về `[{"type": "NOACTION"}]` thay vì mảng rỗng `[]` | ONOS tuần tự hóa `emptyTreatment()` thành instruction giả `NOACTION` trong JSON REST | Cập nhật `format_treatment()` trong `app/onos_client.py` ánh xạ cả mảng rỗng lẫn `NOACTION` thành nhãn `DROP` |
