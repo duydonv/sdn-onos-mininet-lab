@@ -1,4 +1,4 @@
-.PHONY: help up-mininet up down status check wait-onos test-mn test-onos mn-onos topo topo-no-tc test-topo mn-shell mn-clean onos-logs onos-cli
+.PHONY: help up-mininet up down status check wait-onos test-mn test-onos mn-onos topo topo-no-tc test-topo test-block mn-shell mn-clean onos-logs onos-cli
 
 help:
 	@echo "Các lệnh hay dùng:"
@@ -10,6 +10,7 @@ help:
 	@echo "  make topo        - Chạy topology hình thoi 4S-4H (TCLink + dịch vụ h3/h4) nối ONOS"
 	@echo "  make topo-no-tc  - Chạy topology hình thoi 4S-4H không dùng TCLink (dự phòng)"
 	@echo "  make test-topo   - Kiểm chứng tự động Mốc 3 (4 switch, 8 links, pingall, TCLink, HTTP/iperf3)"
+	@echo "  make test-block  - Kiểm chứng tự động Mốc 4 (chặn & gỡ chặn luồng L3 và L4)"
 	@echo "  make down        - Dừng và dọn các container"
 	@echo "  make status      - Xem trạng thái container"
 	@echo "  make check       - Chạy kiểm tra môi trường (./scripts/check_env.sh)"
@@ -47,6 +48,9 @@ test-topo:
 	docker compose exec -T mininet mn -c >/dev/null 2>&1 || true
 	docker compose exec -T mininet python3 /workspace/topo/diamond_topo.py --test
 	docker compose exec -T mininet mn -c >/dev/null 2>&1 || true
+
+test-block:
+	./scripts/test_blocking.sh
 
 down:
 	docker compose down
