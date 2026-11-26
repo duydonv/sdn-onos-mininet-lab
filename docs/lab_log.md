@@ -48,3 +48,5 @@
 |---|---|---|---|
 | 22/11/2026 | Không thể chạy chuẩn Mininet/OVS trên Docker Desktop (Windows/macOS) | OVS cần module kernel Linux `openvswitch` để chuyển mạch ở kernel datapath | Chốt chạy trên Linux (Ubuntu thật/VM), nạp `modprobe openvswitch` trên host |
 | 22/11/2026 | Host không được chạy `openvswitch-switch` cùng lúc với OVS trong container (`network_mode: host`) | Hai tiến trình `ovs-vswitchd` tranh nhau cùng kernel datapath `ovs-system` | `install_host.sh` tắt `openvswitch-switch` trên host; chỉ chạy OVS trong container |
+| 25/11/2026 | `mn --test pingall` báo lỗi khi ONOS đang chạy | Controller thử nghiệm mặc định của Mininet cũng dùng cổng 6653, trùng với ONOS | `make test-mn` dùng `--controller ovsc,port=6654` |
+| 25/11/2026 | ONOS tự bật mỗi lần khởi động máy (khoảng 1 GB RAM); cổng ONOS mở ra mọi interface trong khi vẫn dùng mật khẩu mặc định | `restart: unless-stopped`; publish cổng trên `0.0.0.0` | Bỏ restart policy; chỉ publish cổng trên `127.0.0.1` |

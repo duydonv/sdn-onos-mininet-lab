@@ -1,55 +1,50 @@
 # Môi trường lab SDN (Full Docker): ONOS 2.7.0 + Mininet/OVS (Ubuntu 22.04)
-# Yêu cầu trên máy Ubuntu (host): Docker + Docker Compose v2 + `sudo modprobe openvswitch`
+# Yêu cầu trên máy Ubuntu (host): Docker + Docker Compose v2 + module kernel openvswitch
 # (Chạy `sudo ./scripts/install_host.sh` một lần để chuẩn bị host.)
+
+# Tên project cố định, không phụ thuộc tên thư mục clone về
+name: sdn-lab
 
 services:
   onos:
     image: onosproject/onos:2.7.0
     container_name: sdn-onos
+    # Chỉ mở trên 127.0.0.1: ONOS dùng mật khẩu mặc định (onos/rocks), không để lộ ra mạng LAN/wifi
     ports:
-      - "8181:8181"   # Web GUI (/onos/ui) & REST API (/onos/v1)
-      - "8101:8101"   # Karaf CLI qua SSH
-      - "6653:6653"   # OpenFlow 1.3
+      - "127.0.0.1:8181:8181"   # Web GUI (/onos/ui) & REST API (/onos/v1)
+      - "127.0.0.1:8101:8101"   # Karaf CLI qua SSH
+      - "127.0.0.1:6653:6653"   # OpenFlow 1.3
     environment:
       # Mốc 2: giao diện + phát hiện topology + chuyển tiếp cơ bản (bổ sung 'acl' sau khi chốt mục 7)
       - ONOS_APPS=${ONOS_APPS:-drivers,openflow,gui2,fwd,proxyarp}
     healthcheck:
-      test:
-        - CMD-SHELL
-        - >-
-          if command -v curl >/dev/null 2>&1; then
-            curl -sf -u onos:rocks http://localhost:8181/onos/v1/applications >/dev/null;
-          else
-            bash -c 'exec 3<>/dev/tcp/127.0.0.1/8181';
-          fi
+      test: ["CMD", "curl", "-sf", "-u", "onos:rocks", "http://localhost:8181/onos/v1/applications"]
       interval: 15s
       timeout: 5s
       retries: 20
       start_period: 45s
-    restart: unless-stopped
+    # Không đặt restart policy: lab chỉ chạy khi cần (make up / make down),
+    # tránh ONOS (~1 GB RAM) tự bật mỗi lần khởi động máy.
 
   mininet:
     build:
       context: ./docker/mininet
-      dockerfile: Dockerfile
     image: sdn-lab-mininet:ubuntu22.04
     container_name: sdn-mininet
+    # privileged: cần để tạo network namespace, veth, và điều khiển kernel datapath openvswitch
     privileged: true
-    # Chia sẻ network namespace với host để:
-    # 1) Nối tới ONOS qua 127.0.0.1:6653 như bình thường
-    # 2) Wireshark trên máy thật bắt được gói OpenFlow / interface switch trực tiếp
-    # Lưu ý: KHÔNG bật dịch vụ openvswitch-switch trên máy thật để tránh xung đột kernel datapath.
+    # Dùng chung mạng với host để:
+    # 1) Nối tới ONOS qua 127.0.0.1:6653
+    # 2) Wireshark trên máy thật bắt được gói OpenFlow và interface của switch
+    # Lưu ý: KHÔNG chạy dịch vụ openvswitch-switch trên máy thật (xung đột kernel datapath).
     network_mode: host
-    stdin_open: true
-    tty: true
     volumes:
       - ./topo:/workspace/topo
       - ./app:/workspace/app
       - ./docs:/workspace/docs
     healthcheck:
-      test: ["CMD", "ovs-vsctl", "show"]
+      test: ["CMD", "ovs-vsctl", "--timeout=3", "show"]
       interval: 10s
       timeout: 5s
       retries: 5
       start_period: 5s
-    restart: unless-stopped

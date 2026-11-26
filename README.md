@@ -1,6 +1,6 @@
 # SDN Lab: ONOS + Mininet (Policy Routing & Flow Blocking)
 
-Môi trường thực nghiệm SDN sử dụng **ONOS 2.7.0** và **Mininet / Open vSwitch** đóng gói bằng Docker Compose (Đề tài Project giữa kỳ — Mạng thế hệ mới, ĐHBK Hà Nội).
+Môi trường thực nghiệm SDN sử dụng **ONOS 2.7.0** và **Mininet / Open vSwitch** đóng gói bằng Docker Compose.
 
 ## Yêu cầu hệ thống
 

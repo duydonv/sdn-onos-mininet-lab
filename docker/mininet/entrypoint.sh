@@ -36,6 +36,9 @@ ovs-vswitchd \
 # Xác nhận OVS đã sẵn sàng
 ovs-vsctl --timeout=5 show >/dev/null
 
+# Dọn bridge/veth sót lại trên host nếu lần trước container bị kill đột ngột
+mn -c >/dev/null 2>&1 || true
+
 # 3. Bắt tín hiệu dừng để dọn bridge/veth Mininet trước khi thoát (tránh để rác trên host)
 cleanup() {
   echo "[entrypoint] Đang dọn Mininet và dừng Open vSwitch..."
