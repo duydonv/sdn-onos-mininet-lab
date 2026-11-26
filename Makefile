@@ -1,4 +1,4 @@
-.PHONY: help up-mininet up down status check wait-onos test-mn test-onos mn-onos topo topo-no-tc test-topo test-block mn-shell mn-clean onos-logs onos-cli
+.PHONY: help up-mininet up down status check wait-onos test-mn test-onos mn-onos topo topo-no-tc test-topo test-block test-policy mn-shell mn-clean onos-logs onos-cli
 
 help:
 	@echo "Các lệnh hay dùng:"
@@ -11,6 +11,7 @@ help:
 	@echo "  make topo-no-tc  - Chạy topology hình thoi 4S-4H không dùng TCLink (dự phòng)"
 	@echo "  make test-topo   - Kiểm chứng tự động Mốc 3 (4 switch, 8 links, pingall, TCLink, HTTP/iperf3)"
 	@echo "  make test-block  - Kiểm chứng tự động Mốc 4 (chặn & gỡ chặn luồng L3 và L4)"
+	@echo "  make test-policy - Kiểm chứng tự động Mốc 5 (Policy Routing, đối xứng 2 chiều, ưu tiên & số liệu)"
 	@echo "  make down        - Dừng và dọn các container"
 	@echo "  make status      - Xem trạng thái container"
 	@echo "  make check       - Chạy kiểm tra môi trường (./scripts/check_env.sh)"
@@ -51,6 +52,9 @@ test-topo:
 
 test-block:
 	./scripts/test_blocking.sh
+
+test-policy:
+	./scripts/test_policy.sh
 
 down:
 	docker compose down

@@ -55,6 +55,47 @@ HOST_EDGE_SWITCH = {
     "10.0.0.4": SWITCH_ID["s4"],
 }
 
+# Cổng gắn host trên switch biên (đồng bộ với topo/diamond_topo.py)
+HOST_EDGE_PORT = {
+    "10.0.0.1": (SWITCH_ID["s1"], 1),
+    "10.0.0.2": (SWITCH_ID["s1"], 2),
+    "10.0.0.3": (SWITCH_ID["s4"], 1),
+    "10.0.0.4": (SWITCH_ID["s4"], 2),
+}
+
+# Cổng nối giữa switch biên (s1, s4) và 2 nhánh lõi (s2 nhanh, s3 chậm)
+BRANCH_PORTS = {
+    "s2": {
+        "transit_id": SWITCH_ID["s2"],
+        "s1_to_transit": 3,
+        "transit_to_s4": 2,
+        "s4_to_transit": 3,
+        "transit_to_s1": 1,
+    },
+    "s3": {
+        "transit_id": SWITCH_ID["s3"],
+        "s1_to_transit": 4,
+        "transit_to_s4": 2,
+        "s4_to_transit": 4,
+        "transit_to_s1": 1,
+    },
+}
+
+# Bộ chính sách định tuyến chuẩn (không chồng lấn, kết hợp cả L3 nhóm người dùng & L4 dịch vụ)
+DEFAULT_POLICIES: list[dict[str, Any]] = [
+    # 1. Nhóm nhân viên (h1) + dịch vụ nhạy trễ (HTTP:80, ICMP) -> nhánh nhanh (s2)
+    {"name": "h1-h3-http", "group": "priority", "src": "h1", "dst": "h3", "proto": "tcp", "dport": 80, "role": "fast"},
+    {"name": "h1-h4-http", "group": "priority", "src": "h1", "dst": "h4", "proto": "tcp", "dport": 80, "role": "fast"},
+    {"name": "h1-h3-icmp", "group": "priority", "src": "h1", "dst": "h3", "proto": "icmp", "dport": None, "role": "fast"},
+    {"name": "h1-h4-icmp", "group": "priority", "src": "h1", "dst": "h4", "proto": "icmp", "dport": None, "role": "fast"},
+    # 2. Cùng nhóm h1 nhưng lưu lượng tải nặng (iperf3:5001) -> nhánh chậm (s3)
+    {"name": "h1-h3-bulk", "group": "bulk", "src": "h1", "dst": "h3", "proto": "tcp", "dport": 5001, "role": "slow"},
+    {"name": "h1-h4-bulk", "group": "bulk", "src": "h1", "dst": "h4", "proto": "tcp", "dport": 5001, "role": "slow"},
+    # 3. Nhóm máy khách (h2) toàn bộ IPv4 -> nhánh chậm (s3)
+    {"name": "h2-h3-guest", "group": "guest", "src": "h2", "dst": "h3", "proto": None, "dport": None, "role": "slow"},
+    {"name": "h2-h4-guest", "group": "guest", "src": "h2", "dst": "h4", "proto": None, "dport": None, "role": "slow"},
+]
+
 
 def resolve_host_ip(target: str) -> str:
     """
@@ -293,6 +334,210 @@ class PolicyEngine:
         rule = matched[0]
         self.client.delete_flow(rule["device_id"], rule["flow_id"])
         return [rule]
+
+    # ── Định tuyến theo chính sách & Bằng chứng (Mốc 5) ────────────────────
+
+    def _build_bidirectional_path_flows(
+        self,
+        src_host: str,
+        dst_host: str,
+        branch: str,
+        *,
+        proto: str | None = None,
+        dport: int | None = None,
+        priority: int = PRIORITY_POLICY,
+    ) -> list[dict[str, Any]]:
+        """
+        Tạo đủ 6 flow (3 switch × 2 chiều đi/về) cho một chính sách giữa biên trái (s1) và biên phải (s4).
+        - Chiều đi (src -> dst): khớp dport (TCP_DST / UDP_DST).
+        - Chiều về (dst -> src): BẮT BUỘC đảo sang sport (TCP_SRC / UDP_SRC) để tránh định tuyến bất đối xứng.
+        """
+        if branch not in BRANCH_PORTS:
+            raise ValueError(f"Nhánh định tuyến không hợp lệ: '{branch}' (chỉ nhận 's2' hoặc 's3')")
+
+        src_ip = resolve_host_ip(src_host)
+        dst_ip = resolve_host_ip(dst_host)
+        src_dev, src_port = HOST_EDGE_PORT[src_ip]
+        dst_dev, dst_port = HOST_EDGE_PORT[dst_ip]
+        if src_dev != SWITCH_ID["s1"] or dst_dev != SWITCH_ID["s4"]:
+            raise ValueError(f"Chính sách hình thoi chỉ áp dụng giữa nhóm trái (h1,h2) và phải (h3,h4): {src_host}->{dst_host}")
+
+        bp = BRANCH_PORTS[branch]
+        transit_id = bp["transit_id"]
+
+        fwd_criteria = build_ipv4_criteria(src_ip=src_ip, dst_ip=dst_ip, proto=proto, dst_port=dport)
+        rev_criteria = build_ipv4_criteria(src_ip=dst_ip, dst_ip=src_ip, proto=proto, src_port=dport)
+
+        return [
+            # Chiều đi: s1 -> transit (s2/s3) -> s4 -> dst_host
+            build_flow_rule(SWITCH_ID["s1"], priority, fwd_criteria, out_port=bp["s1_to_transit"]),
+            build_flow_rule(transit_id, priority, fwd_criteria, out_port=bp["transit_to_s4"]),
+            build_flow_rule(SWITCH_ID["s4"], priority, fwd_criteria, out_port=dst_port),
+            # Chiều về: s4 -> transit (s2/s3) -> s1 -> src_host
+            build_flow_rule(SWITCH_ID["s4"], priority, rev_criteria, out_port=bp["s4_to_transit"]),
+            build_flow_rule(transit_id, priority, rev_criteria, out_port=bp["transit_to_s1"]),
+            build_flow_rule(SWITCH_ID["s1"], priority, rev_criteria, out_port=src_port),
+        ]
+
+    def apply_policy(
+        self,
+        *,
+        fast_branch: str = "s2",
+        slow_branch: str = "s3",
+        priority: int = PRIORITY_POLICY,
+    ) -> dict[str, Any]:
+        """
+        Áp dụng trọn bộ chính sách định tuyến (priority=40000, appId=org.sdnlab.policy).
+        Sử dụng chiến lược make-before-break: cài flow mới trước rồi mới gỡ flow cũ không còn dùng
+        (hỗ trợ chuyển nhánh mượt cho chế độ Failover ở Mốc 6).
+        """
+        if fast_branch not in BRANCH_PORTS or slow_branch not in BRANCH_PORTS:
+            raise ValueError("fast_branch và slow_branch phải là 's2' hoặc 's3'")
+
+        existing = self.client.get_flows_by_app(APP_ID_POLICY)
+        old_pairs = {(f.get("deviceId", ""), str(f.get("id", ""))) for f in existing}
+
+        flows_to_install: list[dict[str, Any]] = []
+        policy_summary: list[dict[str, Any]] = []
+
+        for spec in DEFAULT_POLICIES:
+            branch = fast_branch if spec["role"] == "fast" else slow_branch
+            flows_to_install.extend(
+                self._build_bidirectional_path_flows(
+                    spec["src"],
+                    spec["dst"],
+                    branch,
+                    proto=spec["proto"],
+                    dport=spec["dport"],
+                    priority=priority,
+                )
+            )
+            policy_summary.append(
+                {
+                    "name": spec["name"],
+                    "group": spec["group"],
+                    "src": spec["src"],
+                    "dst": spec["dst"],
+                    "proto": spec["proto"] or "ipv4",
+                    "dport": spec["dport"],
+                    "branch": branch,
+                }
+            )
+
+        created = self.client.add_flows(flows_to_install, app_id=APP_ID_POLICY)
+        new_pairs = {(item.get("deviceId", ""), str(item.get("flowId", ""))) for item in created}
+
+        obsolete_pairs = old_pairs - new_pairs
+        for dev_id, flow_id in sorted(obsolete_pairs):
+            if dev_id and flow_id:
+                self.client.delete_flow(dev_id, flow_id)
+
+        return {
+            "app_id": APP_ID_POLICY,
+            "priority": priority,
+            "fast_branch": fast_branch,
+            "slow_branch": slow_branch,
+            "installed_flows": len(created),
+            "removed_obsolete": len(obsolete_pairs),
+            "policies": policy_summary,
+        }
+
+    def list_policies(self, switch: str | None = None) -> list[dict[str, Any]]:
+        """Liệt kê toàn bộ flow Policy Routing đang hoạt động (appId=org.sdnlab.policy)."""
+        flows = self.client.get_flows_by_app(APP_ID_POLICY)
+        target_dev = resolve_switch_id(switch) if switch else None
+
+        result: list[dict[str, Any]] = []
+        filtered = [f for f in flows if not target_dev or f.get("deviceId") == target_dev]
+        for idx, f in enumerate(
+            sorted(
+                filtered,
+                key=lambda x: (
+                    x.get("deviceId", ""),
+                    format_criteria((x.get("selector") or {}).get("criteria", [])),
+                ),
+            ),
+            start=1,
+        ):
+            dev_id = f.get("deviceId", "")
+            result.append(
+                {
+                    "index": idx,
+                    "flow_id": str(f.get("id", "")),
+                    "device_id": dev_id,
+                    "switch": SWITCH_NAME.get(dev_id, dev_id),
+                    "priority": f.get("priority", 0),
+                    "state": f.get("state", ""),
+                    "match": format_criteria((f.get("selector") or {}).get("criteria", [])),
+                    "action": format_treatment(f.get("treatment") or {}),
+                    "packets": int(f.get("packets", 0)),
+                    "bytes": int(f.get("bytes", 0)),
+                    "app_id": f.get("appId", ""),
+                }
+            )
+        return result
+
+    def clear_policy(self) -> int:
+        """Gỡ toàn bộ flow Policy Routing (trả về chuyển tiếp mặc định fwd)."""
+        count = len(self.client.get_flows_by_app(APP_ID_POLICY))
+        self.client.delete_flows_by_app(APP_ID_POLICY)
+        return count
+
+    def get_evidence(self) -> dict[str, Any]:
+        """
+        Thu thập bằng chứng định tuyến trực tiếp từ bộ đếm flow trên 2 switch lõi s2 và s3.
+        Gồm cả flow của org.sdnlab.policy lẫn flow nền org.onosproject.fwd để so sánh trước/sau.
+        """
+        branches: dict[str, dict[str, Any]] = {}
+        for sw_name in ("s2", "s3"):
+            dev_id = SWITCH_ID[sw_name]
+            all_flows = self.client.get_flows(dev_id)
+
+            policy_items: list[dict[str, Any]] = []
+            fwd_packets = 0
+            fwd_bytes = 0
+            fwd_flows = 0
+
+            for f in all_flows:
+                app_id = f.get("appId", "")
+                pkts = int(f.get("packets", 0))
+                b = int(f.get("bytes", 0))
+                if app_id == APP_ID_POLICY:
+                    policy_items.append(
+                        {
+                            "flow_id": str(f.get("id", "")),
+                            "state": f.get("state", ""),
+                            "priority": f.get("priority", 0),
+                            "match": format_criteria((f.get("selector") or {}).get("criteria", [])),
+                            "action": format_treatment(f.get("treatment") or {}),
+                            "packets": pkts,
+                            "bytes": b,
+                        }
+                    )
+                elif app_id == "org.onosproject.fwd":
+                    fwd_flows += 1
+                    fwd_packets += pkts
+                    fwd_bytes += b
+
+            policy_items.sort(key=lambda item: (-item["packets"], item["match"]))
+            branches[sw_name] = {
+                "device_id": dev_id,
+                "role": "Nhánh trên (nhanh: 50 Mbps, 5ms)" if sw_name == "s2" else "Nhánh dưới (chậm: 10 Mbps, 40ms)",
+                "policy_flow_count": len(policy_items),
+                "policy_packets": sum(i["packets"] for i in policy_items),
+                "policy_bytes": sum(i["bytes"] for i in policy_items),
+                "fwd_flow_count": fwd_flows,
+                "fwd_packets": fwd_packets,
+                "fwd_bytes": fwd_bytes,
+                "flows": policy_items,
+            }
+
+        return {
+            "policy_active": (
+                branches["s2"]["policy_flow_count"] + branches["s3"]["policy_flow_count"]
+            ) > 0,
+            "branches": branches,
+        }
 
     def reset_all(self) -> dict[str, int]:
         """Xóa toàn bộ flow do ứng dụng tạo (cả chặn luồng và định tuyến theo chính sách)."""
