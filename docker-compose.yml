@@ -42,6 +42,7 @@ services:
       - ./topo:/workspace/topo
       - ./app:/workspace/app
       - ./docs:/workspace/docs
+      - ./tests:/workspace/tests
     healthcheck:
       test: ["CMD", "ovs-vsctl", "--timeout=3", "show"]
       interval: 10s

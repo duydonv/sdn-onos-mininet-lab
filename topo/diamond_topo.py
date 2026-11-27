@@ -31,39 +31,19 @@ from mininet.net import Mininet
 from mininet.node import OVSSwitch, RemoteController
 from mininet.topo import Topo
 
-# Quy ước cố định xuyên suốt repo (topo/, app/, báo cáo)
-SWITCH_SPECS = {
-    "s1": {"dpid": "0000000000000001"},
-    "s2": {"dpid": "0000000000000002"},
-    "s3": {"dpid": "0000000000000003"},
-    "s4": {"dpid": "0000000000000004"},
-}
+PROJECT_ROOT = Path(__file__).resolve().parent.parent
+if str(PROJECT_ROOT) not in sys.path:
+    sys.path.insert(0, str(PROJECT_ROOT))
 
-HOST_SPECS = {
-    "h1": {"ip": "10.0.0.1/24", "mac": "00:00:00:00:00:01"},
-    "h2": {"ip": "10.0.0.2/24", "mac": "00:00:00:00:00:02"},
-    "h3": {"ip": "10.0.0.3/24", "mac": "00:00:00:00:00:03"},
-    "h4": {"ip": "10.0.0.4/24", "mac": "00:00:00:00:00:04"},
-}
-
-# Thông số TCLink (mỗi hướng trên từng link):
-# - Nhánh trên (s1-s2-s4): 1+5+5+1 = 12ms một chiều => RTT ~24ms, băng thông ~50 Mbps
-# - Nhánh dưới (s1-s3-s4): 1+40+40+1 = 82ms một chiều => RTT ~164ms, băng thông ~10 Mbps
-ACCESS_LINK_OPTS = {"bw": 100, "delay": "1ms"}
-FAST_LINK_OPTS = {"bw": 50, "delay": "5ms"}
-SLOW_LINK_OPTS = {"bw": 10, "delay": "40ms"}
-
-# 8 directed links chuẩn ONOS phải học được qua LLDP (xác nhận luôn đúng số cổng)
-EXPECTED_LINKS = {
-    ("of:0000000000000001", "3", "of:0000000000000002", "1"),
-    ("of:0000000000000002", "1", "of:0000000000000001", "3"),
-    ("of:0000000000000002", "2", "of:0000000000000004", "3"),
-    ("of:0000000000000004", "3", "of:0000000000000002", "2"),
-    ("of:0000000000000001", "4", "of:0000000000000003", "1"),
-    ("of:0000000000000003", "1", "of:0000000000000001", "4"),
-    ("of:0000000000000003", "2", "of:0000000000000004", "4"),
-    ("of:0000000000000004", "4", "of:0000000000000003", "2"),
-}
+from app.topology import (  # noqa: E402
+    ACCESS_LINK_OPTS,
+    BRANCH_SPECS,
+    EXPECTED_HOST_LOCATIONS,
+    EXPECTED_LINKS,
+    HOST_SPECS,
+    SWITCH_ID,
+    SWITCH_SPECS,
+)
 
 WEB_ROOT = Path("/tmp/sdn_lab_www")
 
@@ -77,28 +57,40 @@ class DiamondTopo(Topo):
             for name, spec in SWITCH_SPECS.items()
         }
         hosts = {
-            name: self.addHost(name, ip=spec["ip"], mac=spec["mac"])
+            name: self.addHost(name, ip=spec["cidr"], mac=spec["mac"])
             for name, spec in HOST_SPECS.items()
         }
 
         access_opts = dict(ACCESS_LINK_OPTS) if use_tc else {}
-        fast_opts = dict(FAST_LINK_OPTS) if use_tc else {}
-        slow_opts = dict(SLOW_LINK_OPTS) if use_tc else {}
 
-        # Thêm liên kết theo đúng thứ tự cổng tăng dần (1, 2, 3, 4) để ofport khớp đúng sơ đồ
-        # 1. Liên kết truy cập: s1(p1→h1, p2→h2), s4(p1→h3, p2→h4)
-        self.addLink(hosts["h1"], switches["s1"], port1=0, port2=1, **access_opts)
-        self.addLink(hosts["h2"], switches["s1"], port1=0, port2=2, **access_opts)
-        self.addLink(hosts["h3"], switches["s4"], port1=0, port2=1, **access_opts)
-        self.addLink(hosts["h4"], switches["s4"], port1=0, port2=2, **access_opts)
+        # Thêm liên kết theo thứ tự cổng tăng dần từ app/topology.py để ofport khớp đúng sơ đồ
+        # 1. Liên kết truy cập host <-> switch biên
+        for host_name, hspec in HOST_SPECS.items():
+            self.addLink(
+                hosts[host_name],
+                switches[hspec["edge_switch"]],
+                port1=0,
+                port2=int(hspec["edge_port"]),
+                **access_opts,
+            )
 
-        # 2. Nhánh trên (nhanh / ưu tiên): s1:p3 ↔ s2:p1, s2:p2 ↔ s4:p3
-        self.addLink(switches["s1"], switches["s2"], port1=3, port2=1, **fast_opts)
-        self.addLink(switches["s2"], switches["s4"], port1=2, port2=3, **fast_opts)
-
-        # 3. Nhánh dưới (chậm / dự phòng): s1:p4 ↔ s3:p1, s3:p2 ↔ s4:p4
-        self.addLink(switches["s1"], switches["s3"], port1=4, port2=1, **slow_opts)
-        self.addLink(switches["s3"], switches["s4"], port1=2, port2=4, **slow_opts)
+        # 2. Hai nhánh lõi giữa s1 và s4 (s2 ưu tiên, s3 phụ / dự phòng)
+        for branch_name, bspec in BRANCH_SPECS.items():
+            link_opts = dict(bspec["link_opts"]) if use_tc else {}
+            self.addLink(
+                switches["s1"],
+                switches[branch_name],
+                port1=int(bspec["s1_port"]),
+                port2=int(bspec["transit_s1_port"]),
+                **link_opts,
+            )
+            self.addLink(
+                switches[branch_name],
+                switches["s4"],
+                port1=int(bspec["transit_s4_port"]),
+                port2=int(bspec["s4_port"]),
+                **link_opts,
+            )
 
 
 def disable_ipv6_hosts(net: Mininet) -> None:
@@ -141,7 +133,7 @@ def wait_for_onos_topology(
     """Chờ ONOS nhận đủ 4 switch available và đủ 8 directed links ACTIVE đúng sơ đồ cổng."""
     base = f"{onos_url.rstrip('/')}/onos/v1"
     auth = (user, password)
-    expected_devices = {f"of:{spec['dpid']}" for spec in SWITCH_SPECS.values()}
+    expected_devices = set(SWITCH_ID.values())
 
     info(f"*** Chờ ONOS tại {onos_url} phát hiện đủ 4 switch & 8 directed links...\n")
     deadline = time.time() + timeout
@@ -297,12 +289,7 @@ def run_self_test(
     time.sleep(1.5)
     base = f"{onos_url.rstrip('/')}/onos/v1"
     hosts_data = requests.get(f"{base}/hosts", auth=(user, password), timeout=5).json().get("hosts", [])
-    expected_host_locs = {
-        "10.0.0.1": ("of:0000000000000001", "1"),
-        "10.0.0.2": ("of:0000000000000001", "2"),
-        "10.0.0.3": ("of:0000000000000004", "1"),
-        "10.0.0.4": ("of:0000000000000004", "2"),
-    }
+    expected_host_locs = EXPECTED_HOST_LOCATIONS
     discovered_locs = {}
     for h in hosts_data:
         locs = h.get("locations") or []
