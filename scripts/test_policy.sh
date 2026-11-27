@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# test_policy.sh - Kiểm chứng tự động Mốc 5:
+# test_policy.sh - Kiểm chứng tự động Định tuyến theo chính sách (Policy Routing):
 #   1) Chính sách định tuyến (nhóm người dùng L3 + dịch vụ L4, đối xứng 2 chiều)
 #   2) Bằng chứng bộ đếm flow trên s2 vs s3 (ONOS REST + OVS dump-flows)
 #   3) Chồng lấn ưu tiên (Block priority=50000 thắng Policy priority=40000)
@@ -14,7 +14,7 @@ echo "== 1. Chờ ONOS sẵn sàng"
 ./scripts/wait_onos.sh 120
 
 echo
-echo "== 2. Dựng topology hình thoi 4S-4H & kiểm chứng Policy Routing (Mốc 5)"
+echo "== 2. Dựng topology hình thoi 4S-4H & kiểm chứng Policy Routing"
 docker compose exec -T mininet mn -c >/dev/null 2>&1 || true
 
 docker compose exec -T mininet python3 - <<'PY'
@@ -316,7 +316,7 @@ try:
     # Xuất bảng số liệu đo đạc thật ra /tmp trong container (host sẽ chép ra docs/evidence/ đúng quyền user)
     report_path = Path("/tmp/policy_measurements.md")
     now_str = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
-    report_md = f"""# Bảng số liệu đo đạc thực nghiệm — Policy Routing (Mốc 5)
+    report_md = f"""# Bảng số liệu đo đạc thực nghiệm — Policy Routing
 
 - **Thời điểm đo:** {now_str}
 - **Topology:** Hình thoi 4 switch (`s1..s4`), 4 host (`h1..h4`), `TCLink`:
@@ -357,9 +357,9 @@ try:
 
     print("\n==================================================")
     if failures:
-        print(f"=> MỐC 5 CHƯA ĐẠT ({len(failures)} lỗi): {failures}", file=sys.stderr)
+        print(f"=> KIỂM CHỨNG POLICY ROUTING: CHƯA ĐẠT ({len(failures)} lỗi): {failures}", file=sys.stderr)
         sys.exit(1)
-    print("=> MỐC 5 (ĐỊNH TUYẾN THEO CHÍNH SÁCH & BẰNG CHỨNG) ĐẠT 100%!")
+    print("=> KIỂM CHỨNG ĐỊNH TUYẾN THEO CHÍNH SÁCH & BẰNG CHỨNG: ĐẠT 100%!")
     print("==================================================")
 finally:
     try:

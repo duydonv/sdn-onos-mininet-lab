@@ -12,7 +12,7 @@ Sơ đồ cố định (OpenFlow 1.3):
 Cách chạy (bên trong container sdn-mininet):
   python3 /workspace/topo/diamond_topo.py             # Chế độ tương tác (CLI Mininet)
   python3 /workspace/topo/diamond_topo.py --no-tc     # Không dùng TCLink (dự phòng)
-  python3 /workspace/topo/diamond_topo.py --test      # Kiểm chứng tự động Mốc 3 rồi thoát
+  python3 /workspace/topo/diamond_topo.py --test      # Kiểm chứng tự động topology & dịch vụ nền rồi thoát
 """
 
 import argparse
@@ -262,7 +262,7 @@ def run_self_test(
     use_tc: bool,
     with_services: bool,
 ) -> bool:
-    """Kiểm chứng tự động các tiêu chí nghiệm thu Mốc 3."""
+    """Kiểm chứng tự động cấu hình topology, kết nối ONOS, TCLink và dịch vụ nền."""
     ok = True
     h1 = net.get("h1")
     h2 = net.get("h2")
@@ -376,9 +376,9 @@ def run_self_test(
 
     info("\n==================================================\n")
     if ok:
-        info("=> MỐC 3 (TOPOLOGY HÌNH THOI 4S-4H) ĐẠT!\n")
+        info("=> KIỂM CHỨNG TOPOLOGY HÌNH THOI 4S-4H: ĐẠT!\n")
     else:
-        info("=> MỐC 3 CHƯA ĐẠT — kiểm tra các dòng [FAIL] ở trên.\n")
+        info("=> KIỂM CHỨNG TOPOLOGY HÌNH THOI 4S-4H: CHƯA ĐẠT — kiểm tra các dòng [FAIL] ở trên.\n")
     info("==================================================\n")
     return ok
 
@@ -414,7 +414,7 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument("--no-wait", action="store_true", help="Không chờ ONOS REST API nhận đủ 8 links")
     parser.add_argument("--no-warmup", action="store_true", help="Không chạy pingAll lúc khởi động CLI")
     parser.add_argument("--wait-timeout", type=int, default=45, help="Thời gian chờ ONOS học topology (giây)")
-    parser.add_argument("--test", action="store_true", help="Chạy kiểm chứng tự động Mốc 3 rồi thoát")
+    parser.add_argument("--test", action="store_true", help="Chạy kiểm chứng tự động topology rồi thoát")
     return parser.parse_args()
 
 

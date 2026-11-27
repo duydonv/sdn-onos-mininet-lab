@@ -1,4 +1,4 @@
-# Bảng số liệu đo đạc thực nghiệm — Policy Routing (Mốc 5)
+# Bảng số liệu đo đạc thực nghiệm — Policy Routing
 
 - **Thời điểm đo:** 2026-11-26 04:32:17
 - **Topology:** Hình thoi 4 switch (`s1..s4`), 4 host (`h1..h4`), `TCLink`:
