@@ -167,12 +167,14 @@ Xem hướng dẫn chi tiết các bộ lọc hiển thị (`openflow_v4`) trên
 ├── topo/
 │   └── diamond_topo.py             # Topology hình thoi 4S-4H, cấu hình TCLink, tắt IPv6 & bật HTTP/iperf3
 ├── app/                            # Kiến trúc điều khiển Northbound 3 tầng (chỉ dùng Python stdlib + requests)
+│   ├── topology.py                 # [Dữ liệu chung] Đặc tả switch, host, cổng nối & thông số nhánh s2/s3
 │   ├── onos_client.py              # [Tầng 1] HTTP Client giao tiếp ONOS REST API & tạo JSON OpenFlow 1.3
 │   ├── policy_engine.py            # [Tầng 2] Nghiệp vụ Block/Unblock, Policy 2 chiều, Evidence & FailoverWatcher
 │   ├── sdnctl.py                   # [Tầng 3a] Giao diện dòng lệnh (CLI)
 │   ├── web_ui.py                   # [Tầng 3b] Backend Web Dashboard (ThreadingHTTPServer tại 127.0.0.1:5000)
 │   └── static/index.html           # Giao diện trực quan SVG topology, KPI s2 vs s3 & bảng điều khiển
-├── scripts/                        # Script cài đặt host, chờ ONOS, bắt gói pcap & kiểm chứng tự động
+├── tests/                          # Bộ kiểm chứng tự động bằng Python (dùng chung helper tests/common.py)
+├── scripts/                        # Script chuẩn bị host, chờ ONOS & trình gọi mỏng cho các bài test
 ├── docs/
 │   ├── lab_log.md                  # Nhật ký triển khai, thông số môi trường & phân tích hạn chế kỹ thuật
 │   └── evidence/                   # Bảng số liệu thực nghiệm (Policy, Failover) & hướng dẫn lọc Wireshark

@@ -25,6 +25,18 @@ from app.onos_client import (
     format_criteria,
     format_treatment,
 )
+from app.topology import (
+    BRANCH_PORTS,
+    BRANCH_REQUIRED_LINKS,
+    BRANCH_SPECS,
+    HOST_EDGE_PORT,
+    HOST_EDGE_SWITCH,
+    HOST_IP,
+    IP_TO_HOST,
+    S1_PORT_TO_BRANCH,
+    SWITCH_ID,
+    SWITCH_NAME,
+)
 
 # Tên ứng dụng gắn qua query string (?appId=...) trên ONOS
 APP_ID_BLOCK = "org.sdnlab.block"
@@ -33,76 +45,6 @@ APP_ID_POLICY = "org.sdnlab.policy"
 # Thứ tự ưu tiên nhất quán toàn hệ thống
 PRIORITY_POLICY = 40000
 PRIORITY_BLOCK = 50000
-
-# Bảng ánh xạ cố định của topo hình thoi (dùng để giải tên host và làm fallback khi ONOS chưa thấy host)
-SWITCH_ID = {
-    "s1": "of:0000000000000001",
-    "s2": "of:0000000000000002",
-    "s3": "of:0000000000000003",
-    "s4": "of:0000000000000004",
-}
-SWITCH_NAME = {v: k for k, v in SWITCH_ID.items()}
-
-HOST_IP = {
-    "h1": "10.0.0.1",
-    "h2": "10.0.0.2",
-    "h3": "10.0.0.3",
-    "h4": "10.0.0.4",
-}
-IP_TO_HOST = {v: k for k, v in HOST_IP.items()}
-
-HOST_EDGE_SWITCH = {
-    "10.0.0.1": SWITCH_ID["s1"],
-    "10.0.0.2": SWITCH_ID["s1"],
-    "10.0.0.3": SWITCH_ID["s4"],
-    "10.0.0.4": SWITCH_ID["s4"],
-}
-
-# Cổng gắn host trên switch biên (đồng bộ với topo/diamond_topo.py)
-HOST_EDGE_PORT = {
-    "10.0.0.1": (SWITCH_ID["s1"], 1),
-    "10.0.0.2": (SWITCH_ID["s1"], 2),
-    "10.0.0.3": (SWITCH_ID["s4"], 1),
-    "10.0.0.4": (SWITCH_ID["s4"], 2),
-}
-
-# Cổng nối giữa switch biên (s1, s4) và 2 nhánh lõi (s2 nhanh, s3 chậm)
-BRANCH_PORTS = {
-    "s2": {
-        "transit_id": SWITCH_ID["s2"],
-        "s1_to_transit": 3,
-        "transit_to_s4": 2,
-        "s4_to_transit": 3,
-        "transit_to_s1": 1,
-    },
-    "s3": {
-        "transit_id": SWITCH_ID["s3"],
-        "s1_to_transit": 4,
-        "transit_to_s4": 2,
-        "s4_to_transit": 4,
-        "transit_to_s1": 1,
-    },
-}
-
-# 4 cặp liên kết song công giữa switch biên và switch lõi (đồng bộ với topo/diamond_topo.py)
-BRANCH_REQUIRED_LINKS = {
-    "s1-s2": {
-        (SWITCH_ID["s1"], "3", SWITCH_ID["s2"], "1"),
-        (SWITCH_ID["s2"], "1", SWITCH_ID["s1"], "3"),
-    },
-    "s2-s4": {
-        (SWITCH_ID["s2"], "2", SWITCH_ID["s4"], "3"),
-        (SWITCH_ID["s4"], "3", SWITCH_ID["s2"], "2"),
-    },
-    "s1-s3": {
-        (SWITCH_ID["s1"], "4", SWITCH_ID["s3"], "1"),
-        (SWITCH_ID["s3"], "1", SWITCH_ID["s1"], "4"),
-    },
-    "s3-s4": {
-        (SWITCH_ID["s3"], "2", SWITCH_ID["s4"], "4"),
-        (SWITCH_ID["s4"], "4", SWITCH_ID["s3"], "2"),
-    },
-}
 
 # Bộ chính sách định tuyến chuẩn (không chồng lấn, kết hợp cả L3 nhóm người dùng & L4 dịch vụ)
 DEFAULT_POLICIES: list[dict[str, Any]] = [
@@ -164,15 +106,10 @@ def _is_active_flow(flow: dict[str, Any]) -> bool:
     return str(flow.get("state", "ADDED")).upper() not in INACTIVE_FLOW_STATES
 
 
-def _flow_signature(flow: dict[str, Any]) -> tuple[Any, ...]:
-    """
-    Chữ ký chuẩn hóa (deviceId, priority, criteria, action) để so sánh flow mong muốn
-    với flow đang có trên ONOS, tránh gửi đè các flow không đổi làm reset bộ đếm OVS.
-    """
-    dev_id = str(flow.get("deviceId", ""))
-    prio = int(flow.get("priority", 0))
+def _criteria_signature(criteria: list[dict[str, Any]]) -> tuple[tuple[str, Any], ...]:
+    """Chuẩn hóa danh sách selector criteria thành tuple bất biến (độc lập với cách định dạng chuỗi)."""
     norm_criteria: list[tuple[str, Any]] = []
-    for c in (flow.get("selector") or {}).get("criteria", []):
+    for c in criteria:
         ctype = str(c.get("type", ""))
         if ctype == "ETH_TYPE":
             raw_eth = str(c.get("ethType", "0"))
@@ -191,8 +128,41 @@ def _flow_signature(flow: dict[str, Any]) -> tuple[Any, ...]:
         else:
             norm_criteria.append((ctype, str(sorted(c.items()))))
     norm_criteria.sort()
+    return tuple(norm_criteria)
+
+
+def _extract_output_port(treatment: dict[str, Any]) -> str | None:
+    """Đọc trực tiếp số cổng OUTPUT từ cấu trúc treatment của OpenFlow 1.3."""
+    for ins in treatment.get("instructions") or []:
+        if ins.get("type") == "OUTPUT" and ins.get("port") is not None:
+            return str(ins.get("port"))
+    return None
+
+
+def _flow_signature(flow: dict[str, Any]) -> tuple[Any, ...]:
+    """
+    Chữ ký chuẩn hóa (deviceId, priority, criteria, action) để so sánh flow mong muốn
+    với flow đang có trên ONOS, tránh gửi đè các flow không đổi.
+    """
+    dev_id = str(flow.get("deviceId", ""))
+    prio = int(flow.get("priority", 0))
+    crit_sig = _criteria_signature((flow.get("selector") or {}).get("criteria", []))
     action = format_treatment(flow.get("treatment") or {})
-    return (dev_id, prio, tuple(norm_criteria), action)
+    return (dev_id, prio, crit_sig, action)
+
+
+# Bảng chữ ký selector chiều đi trên s1 theo vai trò ('fast' / 'slow'), sinh tự động từ DEFAULT_POLICIES
+ROLE_S1_SIGNATURES: dict[str, set[tuple[tuple[str, Any], ...]]] = {"fast": set(), "slow": set()}
+for _pol in DEFAULT_POLICIES:
+    _fwd_crit = build_ipv4_criteria(
+        src_ip=HOST_IP[_pol["src"]],
+        dst_ip=HOST_IP[_pol["dst"]],
+        proto=_pol["proto"],
+        dst_port=_pol["dport"],
+    )
+    ROLE_S1_SIGNATURES[_pol["role"]].add(_criteria_signature(_fwd_crit))
+
+EXPECTED_POLICY_FLOW_COUNT = len(DEFAULT_POLICIES) * 6
 
 
 def desired_branches(health: dict[str, Any]) -> tuple[str | None, str | None, str]:
@@ -704,7 +674,7 @@ class PolicyEngine:
 
             branches[sw_name] = {
                 "device_id": dev_id,
-                "role": "Nhánh trên (nhanh: 50 Mbps, 5ms)" if sw_name == "s2" else "Nhánh dưới (chậm: 10 Mbps, 40ms)",
+                "role": BRANCH_SPECS[sw_name]["role"],
                 "policy_flow_count": len(policy_items),
                 "policy_packets": sum(i["packets"] for i in policy_items),
                 "policy_bytes": sum(i["bytes"] for i in policy_items),
@@ -762,33 +732,43 @@ class PolicyEngine:
         s2_up = dev_avail.get(SWITCH_ID["s2"], False) and link_status["s1-s2"] and link_status["s2-s4"]
         s3_up = dev_avail.get(SWITCH_ID["s3"], False) and link_status["s1-s3"] and link_status["s3-s4"]
 
-        # Đọc nhánh thực tế đang cài trên s1 (lọc bỏ PENDING_REMOVE để không đọc nhầm flow vừa gỡ)
+        # Suy nhánh thực tế đang cài trên s1 theo cấu trúc selector + cổng ra S1_PORT_TO_BRANCH
         raw_policy_flows = (
             self.client.get_flows_by_app(APP_ID_POLICY) if policy_flows is None else policy_flows
         )
         active_policy_flows = [f for f in raw_policy_flows if _is_active_flow(f)]
         policy_active = len(active_policy_flows) > 0
-        current_fast_branch: str | None = None
-        current_slow_branch: str | None = None
 
+        fast_matched: dict[tuple[tuple[str, Any], ...], str] = {}
+        slow_matched: dict[tuple[tuple[str, Any], ...], str] = {}
         for f in active_policy_flows:
             if f.get("deviceId") != SWITCH_ID["s1"]:
                 continue
-            criteria = (f.get("selector") or {}).get("criteria", [])
-            action = format_treatment(f.get("treatment") or {})
-            branch = "s2" if action == "OUT:3" else ("s3" if action == "OUT:4" else None)
+            out_port = _extract_output_port(f.get("treatment") or {})
+            branch = S1_PORT_TO_BRANCH.get(out_port or "")
             if not branch:
                 continue
-            crit_str = format_criteria(criteria)
-            if "src=10.0.0.1/32" in crit_str and "dst=10.0.0.3/32" in crit_str and "proto=ICMP" in crit_str:
-                current_fast_branch = branch
-            elif "src=10.0.0.2/32" in crit_str and "dst=10.0.0.3/32" in crit_str and "proto=" not in crit_str:
-                current_slow_branch = branch
+            csig = _criteria_signature((f.get("selector") or {}).get("criteria", []))
+            if csig in ROLE_S1_SIGNATURES["fast"]:
+                fast_matched[csig] = branch
+            elif csig in ROLE_S1_SIGNATURES["slow"]:
+                slow_matched[csig] = branch
+
+        fast_set = set(fast_matched.values())
+        slow_set = set(slow_matched.values())
+        current_fast_branch = next(iter(fast_set)) if len(fast_set) == 1 else None
+        current_slow_branch = next(iter(slow_set)) if len(slow_set) == 1 else None
+        policy_complete = (
+            len(active_policy_flows) == EXPECTED_POLICY_FLOW_COUNT
+            and len(fast_matched) == len(ROLE_S1_SIGNATURES["fast"])
+            and len(slow_matched) == len(ROLE_S1_SIGNATURES["slow"])
+        )
 
         return {
             "links": link_status,
             "branches_up": {"s2": s2_up, "s3": s3_up},
             "policy_active": policy_active,
+            "policy_complete": policy_complete,
             "current_fast_branch": current_fast_branch,
             "current_slow_branch": current_slow_branch,
         }
@@ -848,7 +828,7 @@ class PolicyEngine:
                 "health": health,
             }
 
-        if cur_fast == desired_fast and cur_slow == desired_slow:
+        if cur_fast == desired_fast and cur_slow == desired_slow and health.get("policy_complete", True):
             return {
                 "mode": mode,
                 "changed": False,
