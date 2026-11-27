@@ -1129,7 +1129,7 @@
         lbl.textContent = up ? `${k} UP` : `${k} DOWN`;
       });
 
-      // Chọn số liệu hiển thị thông minh theo chế độ (đều thuần lưu lượng dữ liệu, 0% nhiễu LLDP):
+      // Chọn số liệu hiển thị theo chế độ (chỉ đếm gói dữ liệu khớp flow, không lẫn gói điều khiển LLDP):
       // - Policy BẬT: dùng Session Policy Packets (giữ nguyên số trên s2 khi đứt link)
       // - Policy TẮT: dùng Session Fwd Packets (giữ nguyên số ngay cả khi flow fwd hết idleTimeout=10s)
       const s2 = ev.branches.s2;

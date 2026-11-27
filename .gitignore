@@ -5,5 +5,6 @@ __pycache__/
 *.pcapng
 docs/env_check.txt
 docs/de_xuat_chua_chot.md
+docs/code_review_sdn.md
 PROJECT_HANDOFF_SDN_ONOS.md
 

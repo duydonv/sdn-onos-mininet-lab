@@ -4,8 +4,20 @@
 #   2) Chạy ping liên tục h1 -> h3 (mỗi 0.5s): xác nhận RTT ~25ms qua s2
 #   3) Đánh sập link s1-s2 -> đo thời gian hội tụ & số gói rớt khi tự chuyển sang s3 (~165ms)
 #   4) Khôi phục link s1-s2 -> đo thời gian failback khi tự quay về s2 (~25ms)
-#   5) Xuất bảng số liệu đo đạc thật ra docs/evidence/failover_measurements.md
+#   5) Tuỳ chọn (--save hoặc SAVE_EVIDENCE=1): cập nhật bảng số liệu docs/evidence/failover_measurements.md
 set -euo pipefail
+
+SAVE_EVIDENCE="${SAVE_EVIDENCE:-0}"
+for arg in "$@"; do
+  case "$arg" in
+    --save) SAVE_EVIDENCE=1 ;;
+    -h|--help)
+      echo "Cách dùng: $0 [--save]  (hoặc đặt SAVE_EVIDENCE=1 để ghi đè docs/evidence/failover_measurements.md)"
+      exit 0
+      ;;
+    *) echo "Tham số không hợp lệ: $arg (chỉ hỗ trợ --save)" >&2; exit 2 ;;
+  esac
+done
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 PROJECT_DIR="$(cd "$SCRIPT_DIR/.." && pwd)"
@@ -199,21 +211,21 @@ try:
     report_md = f"""# Bảng số liệu đo đạc thực nghiệm — Tự chuyển dự phòng Failover
 
 - **Thời điểm đo:** {now_str}
-- **Cấu hình:** Policy Routing (`priority=40000`) đang bật + `FailoverWatcher` poll ONOS `GET /onos/v1/links` chu kỳ **1.0 giây**, chiến lược **make-before-break**.
-- **Lưu lượng kiểm thử:** `h1 ping -D -i 0.5 10.0.0.3` (2 gói/giây) chạy liên tục xuyên suốt quá trình đánh sập & khôi phục liên kết `s1-s2`.
+- **Cấu hình:** Policy Routing (`priority=40000`) đang bật + `FailoverWatcher` poll ONOS `GET /onos/v1/links` chu kỳ **1.0 giây**, chiến lược *best-effort make-before-break*.
+- **Lưu lượng kiểm thử:** `h1 ping -D -i 0.5 10.0.0.3` (2 gói/giây, độ phân giải thời gian hội tụ ±0.5s) chạy liên tục xuyên suốt quá trình đánh sập & khôi phục liên kết `s1-s2`.
 
 ## Kết quả chuyển mạch thực tế
 
 | Giai đoạn | Trạng thái liên kết | Nhánh định tuyến (`h1 ↔ h3`) | Số gói đo | Avg RTT | Thời gian hội tụ | Ghi chú |
 |---|---|---|---:|---:|---:|---|
-| 1. Bình thường | `s1-s2 UP`, `s1-s3 UP` | Nhánh trên `s2` | {len(phase1)} | **{avg_p1} ms** | — | Đúng nhánh ưu tiên |
+| 1. Bình thường | `s1-s2 UP`, `s1-s3 UP` | Nhánh ưu tiên `s2` | {len(phase1)} | **{avg_p1} ms** | — | Đúng nhánh ưu tiên |
 | 2. Đứt nhánh trên (`link s1 s2 down`) | `s1-s2 DOWN`, `s1-s3 UP` | Dự phòng `s3` | {len(after_down_s3)} | **{avg_p2} ms** | **{fo_conv_s} s** | Rớt **{dropped_during_fo} gói** trong cửa sổ chuyển mạch |
 | 3. Hồi phục (`link s1 s2 up`) | `s1-s2 UP`, `s1-s3 UP` | Quay về `s2` | {len(after_up_s2)} | **{avg_p3} ms** | **{fb_conv_s} s** | Bao gồm thời gian LLDP học lại link 2 chiều |
 
 ## Nhận xét / Hạn chế kỹ thuật cho báo cáo
 
-- Nhờ `FailoverWatcher` chạy ở tầng ứng dụng Northbound (Python + REST polling 1.0s), hệ thống **tự chuyển nhánh dự phòng và tự khôi phục liền mạch mà không cần tắt Policy Routing**.
-- **Hạn chế:** Thời gian hội tụ ở mức giây (~{fo_conv_s}s khi đứt link, ~{fb_conv_s}s khi hồi phục do độ trễ chu kỳ polling REST + thời gian LLDP phát hiện lại link). Trong mạng sản xuất yêu cầu hội tụ mức mili-giây (< 50 ms), cần triển khai ứng dụng native Java lắng nghe `LinkEvent` trực tiếp trong ONOS hoặc dùng bảng nhóm OpenFlow `FAST_FAILOVER` (`Group Table`).
+- Nhờ `FailoverWatcher` chạy ở tầng ứng dụng Northbound (Python + REST polling 1.0s), hệ thống **tự động chuyển sang nhánh dự phòng và tự khôi phục khi link sống lại mà không cần tắt Policy Routing**.
+- **Hạn chế:** Thời gian hội tụ ở mức giây (~{fo_conv_s}s khi đứt link, ~{fb_conv_s}s khi hồi phục, sai số phép đo ±0.5s do chu kỳ ping 0.5s/gói, phụ thuộc chu kỳ polling REST + thời gian LLDP phát hiện lại link). Trong mạng sản xuất yêu cầu hội tụ mức mili-giây (< 50 ms), cần triển khai ứng dụng native Java lắng nghe `LinkEvent` trực tiếp trong ONOS hoặc dùng bảng nhóm OpenFlow `FAST_FAILOVER` (`Group Table`).
 """
     Path("/tmp/failover_measurements.md").write_text(report_md, encoding="utf-8")
 
@@ -233,7 +245,11 @@ finally:
     net.stop()
 PY
 
-mkdir -p docs/evidence
-docker compose exec -T mininet cat /tmp/failover_measurements.md > docs/evidence/failover_measurements.md
-echo "== Đã lưu bảng số liệu tại: docs/evidence/failover_measurements.md"
+if [[ "$SAVE_EVIDENCE" == "1" ]]; then
+  mkdir -p docs/evidence
+  docker compose exec -T mininet cat /tmp/failover_measurements.md > docs/evidence/failover_measurements.md
+  echo "== Đã cập nhật bảng số liệu tại: docs/evidence/failover_measurements.md"
+else
+  echo "== Giữ nguyên docs/evidence/failover_measurements.md (chạy kèm SAVE_EVIDENCE=1 hoặc --save nếu muốn ghi đè)"
+fi
 docker compose exec -T mininet mn -c >/dev/null 2>&1 || true

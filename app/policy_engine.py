@@ -14,7 +14,6 @@ from __future__ import annotations
 
 import ipaddress
 import threading
-import time
 from collections import deque
 from datetime import datetime
 from typing import Any, Callable
@@ -85,7 +84,7 @@ BRANCH_PORTS = {
     },
 }
 
-# 4 cặp liên kết song công giữa switch biên và switch lõi (khớp tuyệt đối với topo/diamond_topo.py)
+# 4 cặp liên kết song công giữa switch biên và switch lõi (đồng bộ với topo/diamond_topo.py)
 BRANCH_REQUIRED_LINKS = {
     "s1-s2": {
         (SWITCH_ID["s1"], "3", SWITCH_ID["s2"], "1"),
@@ -121,6 +120,10 @@ DEFAULT_POLICIES: list[dict[str, Any]] = [
 ]
 
 
+# Độ dài tối thiểu khi gỡ chặn bằng tiền tố flow_id (tránh nhầm với số thứ tự #)
+MIN_FLOW_PREFIX_LEN = 6
+
+
 def resolve_host_ip(target: str) -> str:
     """
     Chấp nhận tên host (h1..h4) hoặc địa chỉ IPv4 (10.0.0.x hoặc CIDR).
@@ -134,6 +137,8 @@ def resolve_host_ip(target: str) -> str:
         net = ipaddress.ip_network(cleaned, strict=False)
         if net.version != 4:
             raise ValueError(f"Chỉ hỗ trợ IPv4, nhận được: '{target}'")
+        if net.prefixlen == 32:
+            return str(net.network_address)
         return str(net)
     addr = ipaddress.ip_address(cleaned)
     if addr.version != 4:
@@ -188,6 +193,25 @@ def _flow_signature(flow: dict[str, Any]) -> tuple[Any, ...]:
     norm_criteria.sort()
     action = format_treatment(flow.get("treatment") or {})
     return (dev_id, prio, tuple(norm_criteria), action)
+
+
+def desired_branches(health: dict[str, Any]) -> tuple[str | None, str | None, str]:
+    """
+    Chọn cặp nhánh đích (fast_branch, slow_branch, mode) theo trạng thái 2 nhánh s2/s3:
+    - Cả hai UP      -> ('s2', 's3', 'NORMAL')
+    - s2 DOWN, s3 UP -> ('s3', 's3', 'FAILOVER_TO_S3')
+    - s2 UP, s3 DOWN -> ('s2', 's2', 'FAILOVER_TO_S2')
+    - Cả hai DOWN    -> (None, None, 'BOTH_DOWN')
+    """
+    s2_up = bool(health["branches_up"]["s2"])
+    s3_up = bool(health["branches_up"]["s3"])
+    if s2_up and s3_up:
+        return "s2", "s3", "NORMAL"
+    if (not s2_up) and s3_up:
+        return "s3", "s3", "FAILOVER_TO_S3"
+    if s2_up and (not s3_up):
+        return "s2", "s2", "FAILOVER_TO_S2"
+    return None, None, "BOTH_DOWN"
 
 
 class PolicyEngine:
@@ -250,23 +274,30 @@ class PolicyEngine:
 
     def find_edge_switch_for_ip(self, ip: str) -> str:
         """
-        Tìm switch biên chứa host nguồn: ưu tiên dữ liệu sống từ ONOS /hosts,
-        fallback về bảng HOST_EDGE_SWITCH của topo hình thoi.
+        Tìm switch biên chứa host: ưu tiên dữ liệu sống từ ONOS /hosts,
+        fallback về bảng HOST_EDGE_SWITCH của topo hình thoi (h1..h4).
+        Từ chối dải CIDR hoặc IP lạ ngoài sơ đồ nếu người dùng không truyền --switch.
         """
-        plain_ip = ip.split("/")[0]
-        try:
-            for h in self.client.get_hosts():
-                if plain_ip in h.get("ipAddresses", []):
-                    locs = h.get("locations") or []
-                    if locs and locs[0].get("elementId"):
-                        return locs[0]["elementId"]
-        except Exception:
-            pass
+        if "/" in ip:
+            raise ValueError(
+                f"Không thể tự suy switch biên cho dải mạng CIDR '{ip}'; "
+                "hãy chỉ định rõ switch cần cài luật (ví dụ: --switch s1)."
+            )
 
-        if plain_ip in HOST_EDGE_SWITCH:
-            return HOST_EDGE_SWITCH[plain_ip]
-        # Mặc định chặn tại s1 nếu là địa chỉ ngoài bảng cố định
-        return SWITCH_ID["s1"]
+        for h in self.client.get_hosts():
+            if ip in h.get("ipAddresses", []):
+                locs = h.get("locations") or []
+                if locs and locs[0].get("elementId"):
+                    return locs[0]["elementId"]
+
+        if ip in HOST_EDGE_SWITCH:
+            return HOST_EDGE_SWITCH[ip]
+
+        raise ValueError(
+            f"Không xác định được switch biên cho địa chỉ '{ip}' "
+            "(chưa thấy trên ONOS /hosts và không thuộc h1..h4). "
+            "Hãy chỉ định rõ '--switch s1..s4' nếu vẫn muốn cài luật."
+        )
 
     # ── Chặn / Gỡ chặn luồng (Flow Blocking) ───────────────────────────────
 
@@ -317,6 +348,8 @@ class PolicyEngine:
         """
         src_ip = resolve_host_ip(src)
         dst_ip = resolve_host_ip(dst)
+        if src_ip == dst_ip:
+            raise ValueError(f"Địa chỉ nguồn và đích trùng nhau ('{src_ip}'); hãy chọn hai đích khác nhau.")
 
         if (dport is not None or sport is not None) and not proto:
             # Mặc định TCP nếu người dùng chỉ chỉ định cổng mà quên --proto
@@ -379,30 +412,62 @@ class PolicyEngine:
         """
         Gỡ luật chặn:
         - target == 'all': xóa toàn bộ flow thuộc org.sdnlab.block.
-        - target là số thứ tự (1, 2, ...): xóa đúng rule theo danh sách list_blocks().
-        - target là flow_id đầy đủ hoặc tiền tố duy nhất: tìm và xóa đúng flow đó.
+        - target khớp chính xác flow_id: xóa đúng flow đó (ưu tiên cao nhất).
+        - target là số thứ tự (1, 2, ...): xóa đúng rule theo danh sách list_blocks()
+          (không fallback sang khớp tiền tố flow_id với số ngắn để tránh xóa nhầm).
+        - target là tiền tố flow_id duy nhất (độ dài >= 6 ký tự): tìm và xóa đúng flow đó.
         """
+        cleaned = target.strip()
+        if not cleaned:
+            raise ValueError("Thiếu tham số gỡ chặn (nhập số thứ tự #, flow_id hoặc 'all').")
+
         current = self.list_blocks()
-        if target.strip().lower() == "all":
+        if cleaned.lower() == "all":
             self.client.delete_flows_by_app(APP_ID_BLOCK)
             return current
 
-        matched: list[dict[str, Any]] = []
-        if target.isdigit():
-            idx = int(target)
-            matched = [r for r in current if r["index"] == idx]
+        # 1. Ưu tiên khớp chính xác flow_id đầy đủ
+        exact = [r for r in current if r["flow_id"] == cleaned]
+        if len(exact) == 1:
+            rule = exact[0]
+            self.client.delete_flow(rule["device_id"], rule["flow_id"])
+            return [rule]
+        if len(exact) > 1:
+            raise ValueError(
+                f"Flow ID '{cleaned}' xuất hiện trên {len(exact)} switch; hãy gỡ toàn bộ bằng 'all'."
+            )
 
-        if not matched:
-            matched = [r for r in current if r["flow_id"] == target or r["flow_id"].startswith(target)]
+        # 2. Khớp theo số thứ tự (#) trong danh sách blocks; không để số ngắn trượt sang prefix flow_id
+        if cleaned.isdigit():
+            idx = int(cleaned)
+            if 1 <= idx <= len(current):
+                by_index = [r for r in current if r["index"] == idx]
+                if by_index:
+                    rule = by_index[0]
+                    self.client.delete_flow(rule["device_id"], rule["flow_id"])
+                    return [rule]
+            if len(cleaned) < MIN_FLOW_PREFIX_LEN:
+                raise KeyError(
+                    f"Không có luật chặn ở số thứ tự #{idx} (hiện có {len(current)} luật). "
+                    "Chạy lệnh 'blocks' để xem danh sách."
+                )
 
+        # 3. Khớp tiền tố flow_id chỉ khi chuỗi đủ dài (>= 6 ký tự)
+        if len(cleaned) < MIN_FLOW_PREFIX_LEN:
+            raise KeyError(
+                f"Không tìm thấy luật chặn '{cleaned}' "
+                f"(tiền tố flow_id cần tối thiểu {MIN_FLOW_PREFIX_LEN} ký tự)."
+            )
+
+        matched = [r for r in current if r["flow_id"].startswith(cleaned)]
         if not matched:
             raise KeyError(
-                f"Không tìm thấy luật chặn khớp với '{target}'. "
+                f"Không tìm thấy luật chặn khớp với '{cleaned}'. "
                 "Chạy lệnh 'blocks' để xem danh sách số thứ tự và flow_id."
             )
         if len(matched) > 1:
             raise ValueError(
-                f"Tiền tố '{target}' khớp {len(matched)} luật chặn; hãy nhập số thứ tự hoặc flow_id dài hơn."
+                f"Tiền tố '{cleaned}' khớp {len(matched)} luật chặn; hãy nhập số thứ tự hoặc flow_id dài hơn."
             )
 
         rule = matched[0]
@@ -771,18 +836,11 @@ class PolicyEngine:
                 "health": health,
             }
 
-        s2_up = health["branches_up"]["s2"]
-        s3_up = health["branches_up"]["s3"]
         cur_fast = health["current_fast_branch"]
         cur_slow = health["current_slow_branch"]
+        desired_fast, desired_slow, mode = desired_branches(health)
 
-        if s2_up and s3_up:
-            desired_fast, desired_slow, mode = "s2", "s3", "NORMAL"
-        elif (not s2_up) and s3_up:
-            desired_fast, desired_slow, mode = "s3", "s3", "FAILOVER_TO_S3"
-        elif s2_up and (not s3_up):
-            desired_fast, desired_slow, mode = "s2", "s2", "FAILOVER_TO_S2"
-        else:
+        if mode == "BOTH_DOWN" or desired_fast is None or desired_slow is None:
             return {
                 "mode": "BOTH_DOWN",
                 "changed": False,
