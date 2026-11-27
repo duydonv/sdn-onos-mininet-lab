@@ -85,7 +85,7 @@ class DiamondTopo(Topo):
         fast_opts = dict(FAST_LINK_OPTS) if use_tc else {}
         slow_opts = dict(SLOW_LINK_OPTS) if use_tc else {}
 
-        # Thêm liên kết theo đúng thứ tự cổng tăng dần (1, 2, 3, 4) để ofport khớp tuyệt đối
+        # Thêm liên kết theo đúng thứ tự cổng tăng dần (1, 2, 3, 4) để ofport khớp đúng sơ đồ
         # 1. Liên kết truy cập: s1(p1→h1, p2→h2), s4(p1→h3, p2→h4)
         self.addLink(hosts["h1"], switches["s1"], port1=0, port2=1, **access_opts)
         self.addLink(hosts["h2"], switches["s1"], port1=0, port2=2, **access_opts)
@@ -326,11 +326,13 @@ def run_self_test(
     ping_out = h1.cmd("ping -c 5 -i 0.2 10.0.0.3")
     info(ping_out)
     has_dup = "DUP!" in ping_out
-    has_zero_loss = "0% packet loss" in ping_out
+    loss_match = re.search(r"(\d+(?:\.\d+)?)%\s*packet loss", ping_out)
+    loss_pct = float(loss_match.group(1)) if loss_match else None
+    has_zero_loss = loss_pct == 0.0
     rtt_match = re.search(r"rtt min/avg/max/mdev = ([\d.]+)/([\d.]+)/([\d.]+)/([\d.]+) ms", ping_out)
     avg_rtt = float(rtt_match.group(2)) if rtt_match else None
-    if has_dup or not has_zero_loss:
-        info(f"[FAIL] Ping lỗi (0% loss={has_zero_loss}, DUP!={has_dup})\n")
+    if has_dup or not has_zero_loss or avg_rtt is None:
+        info(f"[FAIL] Ping lỗi (loss={loss_pct}%, DUP!={has_dup}, avg_rtt={avg_rtt})\n")
         ok = False
     else:
         info(f"[OK]   Ping h1 → h3 sạch (0% loss, không DUP!, avg RTT = {avg_rtt} ms)\n")

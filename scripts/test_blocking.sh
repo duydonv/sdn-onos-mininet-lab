@@ -15,6 +15,7 @@ docker compose exec -T mininet mn -c >/dev/null 2>&1 || true
 
 docker compose exec -T mininet python3 - <<'PY'
 import json
+import re
 import subprocess
 import sys
 import time
@@ -47,14 +48,19 @@ def run_ctl(*args: str, parse_json: bool = False):
     return json.loads(proc.stdout) if parse_json else proc.stdout.strip()
 
 
+def parse_loss_pct(out: str) -> float | None:
+    m = re.search(r"(\d+(?:\.\d+)?)%\s*packet loss", out)
+    return float(m.group(1)) if m else None
+
+
 def ping_ok(host, dst_ip: str, count: int = 3) -> bool:
     out = host.cmd(f"ping -c {count} -i 0.2 -W 1 {dst_ip}")
-    return "0% packet loss" in out
+    return parse_loss_pct(out) == 0.0 and "rtt min/avg/max" in out
 
 
 def ping_blocked(host, dst_ip: str, count: int = 3) -> bool:
     out = host.cmd(f"ping -c {count} -i 0.2 -W 1 {dst_ip}")
-    return "100% packet loss" in out
+    return parse_loss_pct(out) == 100.0
 
 
 def curl_ok(host, url: str = "http://10.0.0.3/") -> bool:

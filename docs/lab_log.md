@@ -25,9 +25,9 @@
    ```bash
    make up-mininet
    ```
-3. Kiểm tra môi trường (`docs/env_check.txt` — 16/16 OK, OVS 2.17.12, `mn --test pingall` 0% dropped):
+3. Kiểm tra môi trường (16/16 tiêu chí OK, OVS 2.17.12, `mn --test pingall` 0% dropped; thông số máy lưu ở bảng đầu file):
    ```bash
-   ./scripts/check_env.sh | tee docs/env_check.txt
+   ./scripts/check_env.sh
    ```
 
 ### 2. Bộ điều khiển ONOS 2.7.0 & Kết nối OpenFlow 1.3 (22/11/2026)
@@ -93,17 +93,17 @@
    - Đã xuất bảng số liệu báo cáo tại `docs/evidence/policy_measurements.md`.
 
 ### 6. Tự chuyển dự phòng Failover, Web UI & Bắt gói OpenFlow (26/11/2026)
-1. **Tự chuyển dự phòng liền mạch (`FailoverWatcher` trong `app/policy_engine.py` & `sdnctl.py failover check/watch`):**
-   - Giám sát sức khỏe 4 cặp link lõi qua `GET /onos/v1/links` (chu kỳ `1.0s`), đọc nhánh thực tế đang áp từ ONOS (`s1`), dùng chiến lược **make-before-break** tự chuyển luồng ưu tiên sang nhánh dự phòng khi đứt link và tự khôi phục khi link lên lại.
-   - Kiểm chứng tự động (`make test-failover`, lưu bảng số liệu tại `docs/evidence/failover_measurements.md`):
+1. **Tự chuyển dự phòng khi đứt liên kết (`FailoverWatcher` trong `app/policy_engine.py` & `sdnctl.py failover check/watch`):**
+   - Giám sát sức khỏe 4 cặp link lõi qua `GET /onos/v1/links` (chu kỳ `1.0s`), đọc nhánh thực tế đang áp từ ONOS (`s1`), dùng chiến lược *best-effort make-before-break* tự chuyển luồng ưu tiên sang nhánh dự phòng khi đứt link và tự khôi phục khi link lên lại.
+   - Kiểm chứng tự động (`make test-failover`, lưu bảng số liệu tham chiếu tại `docs/evidence/failover_measurements.md`; độ phân giải phép đo `±0.5s` theo chu kỳ `ping -i 0.5`):
      - Trước đứt link (`s2`): 7 gói `h1→h3`, avg RTT **25.21 ms**.
-     - Sau `link s1 s2 down`: tự chuyển sang dự phòng `s3` sau **0.67 s** (chỉ rớt **1 gói** trên luồng `0.5s/gói`), avg RTT **164.57 ms**.
+     - Sau `link s1 s2 down`: tự chuyển sang dự phòng `s3` sau **0.67 s** (rớt **1 gói** trong cửa sổ chuyển mạch), avg RTT **164.57 ms**.
      - Sau `link s1 s2 up`: tự khôi phục về `s2` sau **1.42 s** (bao gồm thời gian LLDP học lại 2 chiều), avg RTT **24.84 ms**.
 2. **Giao diện Web điều khiển trực quan (`app/web_ui.py` + `app/static/index.html`, chạy qua `make ui`):**
    - Thuần thư viện chuẩn Python (`ThreadingHTTPServer`), bind duy nhất `http://127.0.0.1:5000`, mở song song với ONOS Web GUI (`http://localhost:8181/onos/ui`).
-   - Gồm: sơ đồ hình thoi SVG cập nhật trạng thái xanh/đỏ trực tiếp, nút bấm Policy & công tắc Failover Watcher, preset & form Chặn/Gỡ chặn luồng, bảng bằng chứng Flow Counters (`s2` vs `s3`), và Event Log theo thời gian thực. Đã kiểm chứng E2E 100% toàn bộ API.
+   - Gồm: sơ đồ hình thoi SVG cập nhật trạng thái xanh/đỏ trực tiếp, nút bấm Policy & công tắc Failover Watcher, preset & form Chặn/Gỡ chặn luồng, bảng bằng chứng Flow Counters (`s2` vs `s3`), và Event Log theo thời gian thực. Đã kiểm tra thủ công các endpoint HTTP và thao tác trực tiếp trên trình duyệt.
 3. **Bắt gói OpenFlow 1.3 cho Wireshark (`scripts/capture_openflow.sh` / `make capture-of` + `docs/evidence/wireshark_guide.md`):**
-   - Tự động bắt trên `lo` (`tcp port 6653`) ra `docs/evidence/openflow_demo.pcap` (200 KB, gitignored).
+   - Chạy `make capture-of` để tự động bắt trên `lo` (`tcp port 6653`), sinh cục bộ file nhị phân `docs/evidence/openflow_demo.pcap` (~200 KB, được `.gitignore` để không đẩy file capture nhị phân lên Git).
    - Xác nhận bằng `tshark` đủ toàn bộ bản tin cần minh họa báo cáo: `8` `OFPT_HELLO`, `4` `OFPT_FEATURES_REPLY`, `118` `OFPT_PACKET_IN`, `14` `OFPT_PORT_STATUS`, `156` `OFPT_FLOW_MOD` (gồm `priority=10`, `40000` Policy, `50000` Block `DROP`).
 
 ### 7. Đóng gói & Tài liệu hóa hoàn chỉnh (27/11/2026)
@@ -125,4 +125,27 @@
 | 26/11/2026 | Dưới `org.onosproject.fwd` mặc định, các luồng có thể rơi ngẫu nhiên vào nhánh chậm `s3` (`164.2 ms`, `7.39 Mbps`) hoặc dùng chung nhánh, bỏ phí nhánh nhanh `s2` (`50 Mbps`, `5 ms`) | `fwd` chỉ chọn đường ngắn nhất theo số chặng (hop count bằng nhau = 2 hop), không xét băng thông/độ trễ hay loại dịch vụ | Hạn chế cố hữu của chuyển tiếp reactive cơ bản — động lực trực tiếp cho ứng dụng Policy Routing |
 | 26/11/2026 | Mininet `TCLink` in cảnh báo `Warning: sch_htb: quantum of class 50001 is big` trên các link ≥ 50 Mbps | Mininet mặc định đặt `r2q=10` khi khởi tạo `tc htb`, làm `quantum` vượt ngưỡng khuyến nghị của kernel | Cảnh báo vô hại (băng thông/độ trễ vẫn áp đúng `htb + netem`); giữ cấu hình chuẩn và cung cấp cờ `--no-tc` khi cần chạy gọn |
 | 26/11/2026 | Khi đọc lại flow `DROP` từ ONOS 2.7.0 (`GET /onos/v1/flows`), trường `treatment.instructions` trả về `[{"type": "NOACTION"}]` thay vì mảng rỗng `[]` | ONOS tuần tự hóa `emptyTreatment()` thành instruction giả `NOACTION` trong JSON REST | Cập nhật `format_treatment()` trong `app/onos_client.py` ánh xạ cả mảng rỗng lẫn `NOACTION` thành nhãn `DROP` |
-| 26/11/2026 | Thời gian hội tụ Failover qua Northbound REST polling đạt mức giây (`0.67s` khi đứt link, `1.43s` khi khôi phục), rớt 1 gói tin | Chu kỳ poll REST (`1.0s`) cộng độ trễ LLDP phát hiện lại link khi `up` | Chấp nhận được cho demo và dễ triển khai bằng Python; ngoài thực tế cần native Java app bắt `LinkEvent` hoặc OpenFlow `FAST_FAILOVER` Group Table (< 50 ms) |
+| 26/11/2026 | Thời gian hội tụ Failover qua Northbound REST polling đạt mức giây (`0.67s` khi đứt link, `1.42s` khi khôi phục, sai số đo `±0.5s`), rớt 1 gói tin | Chu kỳ poll REST (`1.0s`) cộng độ trễ LLDP phát hiện lại link khi `up` | Chấp nhận được cho demo và dễ triển khai bằng Python; ngoài thực tế cần native Java app bắt `LinkEvent` hoặc OpenFlow `FAST_FAILOVER` Group Table (< 50 ms) |
+
+## Hạn chế của bộ điều khiển ONOS 2.7.0 (quan sát trực tiếp từ thực nghiệm)
+
+> Tư liệu phục vụ mục **"Nêu rõ hạn chế của phần mềm"** và **"So sánh giải pháp"** trong báo cáo:
+
+1. **Chuyển tiếp mặc định (`org.onosproject.fwd`) chỉ dựa trên số chặng (hop count):** Không xét băng thông hay độ trễ của liên kết (`s2` 50 Mbps/5ms và `s3` 10 Mbps/40ms đều được coi như nhau vì cùng 2 hop), đồng thời cài flow theo cơ chế reactive (`idleTimeout=10s`) nên không đảm bảo phân tách dịch vụ L4 hay người dùng L3.
+2. **Độ trễ cập nhật thống kê Flow Counters (~5 giây/chu kỳ):** ONOS thu thập `Multipart Flow Stats` từ OVS định kỳ khoảng 5 giây/lần thay vì thời gian thực, khiến REST API `/onos/v1/flows` và giao diện giám sát luôn có độ trễ vài giây so với bộ đếm thực dưới kernel OVS (`ovs-ofctl dump-flows`).
+3. **REST API `/onos/v1/flows` không cho gắn `cookie` / `metadata` tùy ý:** ONOS tự sinh `flowId` (và trường `cookie` OpenFlow tương ứng) từ `appId` + hash của selector, không cho ứng dụng Northbound gắn nhãn vai trò riêng vào từng flow; muốn tra cứu ngược vai trò flow phải tách nhiều `appId` hoặc phân tích lại trường `selector`/`treatment`.
+4. **Không đảm bảo thứ tự cài đặt nguyên tử giữa nhiều switch trong một batch REST:** Khi gọi `POST /onos/v1/flows` cho 3 switch (`s1`, `s2/s3`, `s4`), ONOS đẩy `OFPT_FLOW_MOD` bất đồng bộ tới từng switch (không có giao thức cam kết 2 pha xuyên switch), nên chiến lược *make-before-break* qua REST chỉ đạt mức *best-effort*.
+5. **Hạn chế của ONOS Intent Framework với bài toán ghim nhánh cụ thể:** `PointToPointIntent` / `HostToHostIntent` của ONOS hỗ trợ tự tìm lại đường khi đứt link, nhưng không cho phép ứng dụng REST bên ngoài vừa chỉ định cứng đường đi theo cổng L4 (`HTTP :80` qua `s2`, `iperf3 :5001` qua `s3`) vừa kiểm soát linh hoạt chính sách ưu tiên chồng lấn như Flow Rules trực tiếp.
+6. **Phát hiện sự cố liên kết phụ thuộc `PORT_STATUS` hoặc chu kỳ LLDP:** Khi cổng vật lý/veth hạ xuống (`link down`), OVS gửi `OFPT_PORT_STATUS` nên ONOS biết ngay; nhưng nếu lỗi đường truyền ngầm (cổng vẫn `UP` nhưng mất gói 100%, hoặc khi cổng vừa `UP` trở lại), ONOS phải chờ đủ các chu kỳ thăm dò LLDP/BDDP mới cập nhật lại trạng thái liên kết.
+7. **Chi phí tài nguyên lớn và khởi động chậm:** Chạy trên nền JVM + Apache Karaf OSGi nên riêng một node ONOS rỗng đã tiêu thụ ~0.9–1.2 GB RAM và mất 45–90 giây khởi động lạnh (nặng hơn đáng kể so với các controller nhẹ bằng Python/C++ trong môi trường lab nhỏ).
+8. **Bất đồng nhất nhỏ trong biểu diễn JSON REST & chu kỳ phát triển chậm lại:** Ví dụ hành động `DROP` khi gửi lên là `instructions: []` nhưng khi đọc ra lại trả về `[{"type": "NOACTION"}]`; đồng thời nhánh mã nguồn ONOS 2.7 LTS hiện ít được cập nhật tính năng mới và tài liệu Wiki có nhiều trang cũ.
+
+## Bảng đối chiếu nhanh (tư liệu báo cáo)
+
+| Tiêu chí | Định tuyến truyền thống (OSPF / PBR thủ công) | ONOS `fwd` mặc định (Reactive SDN) | Ứng dụng Policy Routing & Failover (Proactive Northbound SDN) |
+|---|---|---|---|
+| **Tầm nhìn mạng** | Phân tán trên từng router | Tập trung toàn cục tại ONOS (qua LLDP) | Tập trung toàn cục tại ONOS REST API |
+| **Tiêu chí chọn đường** | Theo metric tĩnh (OSPF) hoặc cấu hình ACL/route-map rời rạc trên từng thiết bị | Chỉ xét số hop ngắn nhất (không xét băng thông/độ trễ) | Kết hợp L3 (nhóm host) + L4 (giao thức/cổng dịch vụ) theo chất lượng nhánh |
+| **Đảm bảo đối xứng 2 chiều** | Dễ lệch đường chiều về nếu quên cấu hình đồng bộ hai đầu | Phụ thuộc gói đầu tiên từng chiều | Cài đồng bộ cả chiều đi (`TCP_DST`) và chiều về (`TCP_SRC`) từ một điểm |
+| **Chặn luồng khẩn cấp** | Phải SSH vào từng thiết bị biên để sửa ACL | Cần cài thêm app ACL riêng | 1 lệnh API/UI cài `DROP` (`priority=50000`) ngay tại switch biên nguồn |
+| **Xử lý đứt liên kết** | Hội tụ theo giao thức định tuyến (OSPF hello/dead timer hoặc BFD) | Tự xóa flow hỏng và học lại reactive | Tự phát hiện qua `/onos/v1/links` (~0.7–1.5s); thực tế sản xuất có thể nâng cấp lên OpenFlow `FAST_FAILOVER` Group (< 50 ms) |

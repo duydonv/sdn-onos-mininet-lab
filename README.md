@@ -5,7 +5,7 @@ Môi trường thực nghiệm **Software-Defined Networking (SDN)** sử dụng
 Dự án triển khai ứng dụng điều khiển Northbound bằng Python (gồm cả **CLI** và **Web Dashboard** trực quan) thực hiện 3 kịch bản cốt lõi trên mạng hình thoi 2 nhánh:
 1. **Định tuyến theo chính sách (Policy Routing):** Phân tách đường đi đối xứng 2 chiều kết hợp nhóm người dùng (L3) và loại dịch vụ (L4).
 2. **Chặn / gỡ chặn luồng theo yêu cầu (On-demand Flow Blocking):** Lọc chọn lọc theo cặp IP hoặc giao thức/cổng dịch vụ ngay tại switch biên.
-3. **Tự chuyển dự phòng khi đứt liên kết (Automated Failover & Failback):** Giám sát liên kết lõi và chuyển mạch liền mạch theo chiến lược *make-before-break*.
+3. **Tự chuyển dự phòng khi đứt liên kết (Automated Failover & Failback):** Giám sát liên kết lõi và tự động chuyển nhánh theo chiến lược *best-effort make-before-break*.
 
 ---
 
@@ -14,18 +14,18 @@ Dự án triển khai ứng dụng điều khiển Northbound bằng Python (g�
 ### Sơ đồ Topology hình thoi (4 Switches – 4 Hosts)
 
 ```text
-                       ┌──── s2 (Nhánh ưu tiên: 50 Mbps, 5ms) ────┐
-  h1 (10.0.0.1) ─p1─┐  │                                          │  ┌─p1─ h3 (10.0.0.3: HTTP:80, iperf3:5001)
-                    ├─ s1 (p3↔s2:p1, p4↔s3:p1)  (p3↔s2:p2, p4↔s3:p2) s4 ─┤
-  h2 (10.0.0.2) ─p2─┘  │                                          │  └─p2─ h4 (10.0.0.4: iperf3:5001)
-                       └──── s3 (Nhánh dự phòng: 10 Mbps, 40ms) ──┘
+                       ┌──── s2 (Nhánh ưu tiên: 50 Mbps, 5ms) ────────┐
+  h1 (10.0.0.1) ─p1─┐  │                                              │  ┌─p1─ h3 (10.0.0.3: HTTP:80, iperf3:5001)
+                    ├─ s1 (p3↔s2:p1, p4↔s3:p1)      (p3↔s2:p2, p4↔s3:p2) s4 ─┤
+  h2 (10.0.0.2) ─p2─┘  │                                              │  └─p2─ h4 (10.0.0.4: iperf3:5001)
+                       └──── s3 (Nhánh phụ / dự phòng: 10 Mbps, 40ms) ┘
 ```
 
 | Thành phần | Định danh cố định | Cấu hình cổng / Dịch vụ nền |
 |---|---|---|
 | `s1` | `of:0000000000000001` | Switch biên trái: `p1→h1`, `p2→h2`, `p3→s2`, `p4→s3` |
-| `s2` | `of:0000000000000002` | Switch lõi nhánh trên (`p1→s1`, `p2→s4`) — `TCLink(bw=50, delay='5ms')` ⇒ **RTT ~24 ms** |
-| `s3` | `of:0000000000000003` | Switch lõi nhánh dưới (`p1→s1`, `p2→s4`) — `TCLink(bw=10, delay='40ms')` ⇒ **RTT ~164 ms** |
+| `s2` | `of:0000000000000002` | Switch lõi nhánh ưu tiên (`p1→s1`, `p2→s4`) — `TCLink(bw=50, delay='5ms')` ⇒ **RTT ~24 ms** |
+| `s3` | `of:0000000000000003` | Switch lõi nhánh phụ / dự phòng (`p1→s1`, `p2→s4`) — `TCLink(bw=10, delay='40ms')` ⇒ **RTT ~164 ms** |
 | `s4` | `of:0000000000000004` | Switch biên phải: `p1→h3`, `p2→h4`, `p3→s2`, `p4→s3` |
 | `h1` | `10.0.0.1/24` (`00:00:00:00:00:01`) | Máy trạm nhóm nhân viên / ưu tiên (`access link: 100 Mbps, 1ms`) |
 | `h2` | `10.0.0.2/24` (`00:00:00:00:00:02`) | Máy trạm nhóm khách (`access link: 100 Mbps, 1ms`) |
@@ -39,14 +39,14 @@ Dự án triển khai ứng dụng điều khiển Northbound bằng Python (g�
 | Mức `priority` | `appId` trên ONOS | Vai trò & Quy tắc xử lý |
 |---:|---|---|
 | **`50000`** | `org.sdnlab.block` | **Flow Blocking (`DROP`):** Cài tại switch biên nguồn (hỗ trợ cả 2 chiều), luôn thắng mọi luật định tuyến bên dưới. |
-| **`40000`** | `org.sdnlab.policy` | **Policy Routing (48 flows, đối xứng 2 chiều):**<br>• `h1 ↔ h3/h4` (`HTTP TCP 80`, `ICMP`) → đi nhánh nhanh **`s2`** (~24 ms)<br>• `h1 ↔ h3/h4` (`iperf3 TCP 5001` tải nặng) → tách sang nhánh **`s3`** (~10 Mbps)<br>• `h2 ↔ h3/h4` (nhóm khách, toàn bộ IPv4) → giới hạn sang nhánh **`s3`** (~164 ms) |
+| **`40000`** | `org.sdnlab.policy` | **Policy Routing (48 flows, đối xứng 2 chiều):**<br>• `h1 ↔ h3/h4` (`HTTP TCP 80`, `ICMP`) → đi nhánh ưu tiên **`s2`** (~24 ms)<br>• `h1 ↔ h3/h4` (`iperf3 TCP 5001` tải nặng) → tách sang nhánh phụ **`s3`** (~10 Mbps)<br>• `h2 ↔ h3/h4` (nhóm khách, toàn bộ IPv4) → giới hạn sang nhánh phụ **`s3`** (~164 ms) |
 | **`10`** | `org.onosproject.fwd` | **Reactive Forwarding mặc định:** Chuyển tiếp cơ bản của ONOS cho các gói tin không thuộc diện quản lý của Policy/Block. |
 
 ---
 
 ## 2. Yêu cầu hệ thống & Cài đặt từ đầu (Clean Run)
 
-- **Hệ điều hành:** Ubuntu **22.04 / 24.04 / 26.04 LTS** (máy thật hoặc máy ảo Linux có module kernel `openvswitch`, tối thiểu 4 vCPU & 6 GB RAM trống).
+- **Hệ điều hành:** Máy thật hoặc máy ảo Linux có module kernel `openvswitch`, tối thiểu 4 vCPU & 6 GB RAM trống *(đã kiểm nghiệm thực tế trên Ubuntu 26.04 LTS kernel 7.0; container Mininet đóng gói trên nền Ubuntu 22.04 LTS nên tương thích các bản Ubuntu 22.04 / 24.04 / 26.04 LTS)*.
 - **Không cần cài Mininet hay Open vSwitch lên máy thật** — toàn bộ đã được đóng gói trong `docker/mininet/` để giữ sạch môi trường host.
 
 ```bash
@@ -113,8 +113,8 @@ Mở **2–3 cửa sổ Terminal** song song cùng trình duyệt Web:
 3. **Kịch bản 3 — Đứt liên kết tự chuyển dự phòng (Failover & Failback):**
    - Trên Web UI, giữ **Policy Routing** đang bật và bấm **Bật Failover Watcher**.
    - Ở Terminal 3 (`make h1`), chạy ping liên tục: `ping -i 0.5 10.0.0.3` (đang ổn định ~24 ms qua `s2`).
-   - Ở Terminal 1 (`mininet>`), đánh sập nhánh trên: `link s1 s2 down` → sau < 1 giây, Watcher tự chuyển luồng ưu tiên sang nhánh dự phòng `s3` (RTT nhảy lên ~164 ms, sơ đồ báo đỏ `s1-s2 DOWN`).
-   - Khôi phục liên kết: `link s1 s2 up` → sau ~1.4 giây (LLDP học lại 2 chiều), luồng tự quay về nhánh nhanh `s2` (~24 ms).
+   - Ở Terminal 1 (`mininet>`), đánh sập nhánh ưu tiên: `link s1 s2 down` → sau khoảng **~0.5–1.5 giây** (chu kỳ poll 1.0s, độ phân giải đo 0.5s/gói), Watcher tự chuyển luồng ưu tiên sang nhánh dự phòng `s3` (RTT tăng lên ~164 ms, sơ đồ báo đỏ `s1-s2 DOWN`).
+   - Khôi phục liên kết: `link s1 s2 up` → sau khoảng **~1–2 giây** (bao gồm thời gian LLDP học lại 2 chiều), luồng tự quay về nhánh ưu tiên `s2` (~24 ms).
 
 ---
 
@@ -146,11 +146,13 @@ python3 app/sdnctl.py reset                                          # Xóa sạ
 ```bash
 make test-topo      # Kiểm chứng Topology: 4 switch, 8 links, pingall 0% loss, không DUP!, TCLink, HTTP/iperf3
 make test-block     # Kiểm chứng Flow Blocking: Chặn & gỡ chặn chọn lọc L3 + L4, xác nhận counter DROP trên OVS
-make test-policy    # Kiểm chứng Policy Routing: Đối xứng 2 chiều, ưu tiên 50000 > 40000, xuất policy_measurements.md
-make test-failover  # Kiểm chứng Failover & Failback: Đứt/hồi phục link tự động, xuất failover_measurements.md
+make test-policy    # Kiểm chứng Policy Routing: Đối xứng 2 chiều, ưu tiên 50000 > 40000, bộ đếm s2 vs s3
+make test-failover  # Kiểm chứng Failover & Failback: Đứt/hồi phục link tự động, đo thời gian hội tụ
 make test-all       # Chạy liên tiếp trọn bộ 4 bài kiểm chứng tự động ở trên
 make capture-of     # Bắt gói OpenFlow 1.3 ra docs/evidence/openflow_demo.pcap để mở bằng Wireshark
 ```
+
+*(Mặc định `make test-policy` và `make test-failover` giữ nguyên các bảng số liệu tham chiếu trong `docs/evidence/*.md`; chạy kèm `SAVE_EVIDENCE=1 make test-all` nếu muốn ghi đè số liệu mới).*
 
 Xem hướng dẫn chi tiết các bộ lọc hiển thị (`openflow_v4`) trên Wireshark trong [docs/evidence/wireshark_guide.md](docs/evidence/wireshark_guide.md).
 

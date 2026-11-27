@@ -3,8 +3,20 @@
 #   1) Chính sách định tuyến (nhóm người dùng L3 + dịch vụ L4, đối xứng 2 chiều)
 #   2) Bằng chứng bộ đếm flow trên s2 vs s3 (ONOS REST + OVS dump-flows)
 #   3) Chồng lấn ưu tiên (Block priority=50000 thắng Policy priority=40000)
-#   4) Xuất bảng số liệu đo đạc thật ra docs/evidence/policy_measurements.md
+#   4) Tuỳ chọn (--save hoặc SAVE_EVIDENCE=1): cập nhật bảng số liệu docs/evidence/policy_measurements.md
 set -euo pipefail
+
+SAVE_EVIDENCE="${SAVE_EVIDENCE:-0}"
+for arg in "$@"; do
+  case "$arg" in
+    --save) SAVE_EVIDENCE=1 ;;
+    -h|--help)
+      echo "Cách dùng: $0 [--save]  (hoặc đặt SAVE_EVIDENCE=1 để ghi đè docs/evidence/policy_measurements.md)"
+      exit 0
+      ;;
+    *) echo "Tham số không hợp lệ: $arg (chỉ hỗ trợ --save)" >&2; exit 2 ;;
+  esac
+done
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 PROJECT_DIR="$(cd "$SCRIPT_DIR/.." && pwd)"
@@ -54,19 +66,24 @@ def run_ctl(*args: str, parse_json: bool = False):
     return json.loads(proc.stdout) if parse_json else proc.stdout.strip()
 
 
+def parse_loss_pct(out: str) -> float | None:
+    m = re.search(r"(\d+(?:\.\d+)?)%\s*packet loss", out)
+    return float(m.group(1)) if m else None
+
+
 def measure_ping(host, dst_ip: str, count: int = 5) -> tuple[bool, float | None, bool]:
     """Trả về (zero_loss, avg_rtt_ms, has_dup)."""
     out = host.cmd(f"ping -c {count} -i 0.2 -W 1 {dst_ip}")
-    zero_loss = "0% packet loss" in out
+    zero_loss = parse_loss_pct(out) == 0.0
     has_dup = "DUP!" in out
     m = re.search(r"rtt min/avg/max/mdev = [\d.]+/([\d.]+)/", out)
     avg_rtt = float(m.group(1)) if m else None
-    return zero_loss, avg_rtt, has_dup
+    return zero_loss and avg_rtt is not None, avg_rtt, has_dup
 
 
 def ping_blocked(host, dst_ip: str, count: int = 3) -> bool:
     out = host.cmd(f"ping -c {count} -i 0.2 -W 1 {dst_ip}")
-    return "100% packet loss" in out
+    return parse_loss_pct(out) == 100.0
 
 
 def measure_http(host, url: str = "http://10.0.0.3/", repeat: int = 5) -> tuple[bool, float | None]:
@@ -370,7 +387,11 @@ finally:
     net.stop()
 PY
 
-mkdir -p docs/evidence
-docker compose exec -T mininet cat /tmp/policy_measurements.md > docs/evidence/policy_measurements.md
-echo "== Đã lưu bảng số liệu tại: docs/evidence/policy_measurements.md"
+if [[ "$SAVE_EVIDENCE" == "1" ]]; then
+  mkdir -p docs/evidence
+  docker compose exec -T mininet cat /tmp/policy_measurements.md > docs/evidence/policy_measurements.md
+  echo "== Đã cập nhật bảng số liệu tại: docs/evidence/policy_measurements.md"
+else
+  echo "== Giữ nguyên docs/evidence/policy_measurements.md (chạy kèm SAVE_EVIDENCE=1 hoặc --save nếu muốn ghi đè)"
+fi
 docker compose exec -T mininet mn -c >/dev/null 2>&1 || true

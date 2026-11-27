@@ -29,7 +29,12 @@ if str(PROJECT_ROOT) not in sys.path:
     sys.path.insert(0, str(PROJECT_ROOT))
 
 from app.onos_client import ONOSClient, ONOSError  # noqa: E402
-from app.policy_engine import DEFAULT_POLICIES, FailoverWatcher, PolicyEngine  # noqa: E402
+from app.policy_engine import (  # noqa: E402
+    DEFAULT_POLICIES,
+    FailoverWatcher,
+    PolicyEngine,
+    desired_branches,
+)
 
 STATIC_DIR = Path(__file__).resolve().parent / "static"
 
@@ -53,7 +58,7 @@ class DashboardController:
         self._counter_lock = threading.Lock()
         self._events: deque[dict[str, Any]] = deque(maxlen=80)
 
-        # Theo dõi bộ đếm tích lũy trong phiên (thuần lưu lượng dữ liệu, 0% nhiễu LLDP):
+        # Theo dõi bộ đếm tích lũy trong phiên (chỉ đếm gói dữ liệu khớp flow, không lẫn gói điều khiển LLDP):
         # - Policy flows: giữ nguyên tổng của s2 khi Failover gỡ flow trên s2
         # - Fwd flows   : giữ nguyên tổng khi flow fwd hết idleTimeout=10s
         self._flow_seen: dict[tuple[str, str], tuple[int, int]] = {}
@@ -152,7 +157,7 @@ class DashboardController:
                 elif now - sp["last_hit_ts"] > 6.5:
                     sp["recent_delta"] = 0
 
-                # Tích lũy flow fwd (thuần lưu lượng dữ liệu giữa host, 0% nhiễu LLDP, không mất sau idleTimeout=10s)
+                # Tích lũy flow fwd (chỉ đếm lưu lượng dữ liệu giữa host, không lẫn LLDP, không mất sau idleTimeout=10s)
                 active_fwd_ids: set[str] = set()
                 delta_fwd_p = 0
                 delta_fwd_b = 0
@@ -283,18 +288,34 @@ class DashboardController:
         with self._action_lock:
             health = self.engine.get_branch_health()
             if self.watcher.is_running:
-                s2_up = health["branches_up"]["s2"]
-                s3_up = health["branches_up"]["s3"]
-                if (not s2_up) and s3_up:
-                    fast_branch, slow_branch = "s3", "s3"
-                elif s2_up and (not s3_up):
-                    fast_branch, slow_branch = "s2", "s2"
+                auto_fast, auto_slow, _mode = desired_branches(health)
+                if auto_fast and auto_slow:
+                    fast_branch, slow_branch = auto_fast, auto_slow
             res = self.engine.apply_policy(fast_branch=fast_branch, slow_branch=slow_branch)
-        self.log_event(
-            "ok",
-            f"Đã áp dụng Policy Routing (ưu tiên->{fast_branch}, thường/bulk->{slow_branch}; "
-            f"giữ {res['kept_unchanged']}, cập nhật {res['added_or_updated']} flow).",
-        )
+
+        down_targets = [
+            br for br in dict.fromkeys((fast_branch, slow_branch))
+            if not health["branches_up"].get(br, True)
+        ]
+        if down_targets and not self.watcher.is_running:
+            down_str = ", ".join(down_targets)
+            self.log_event(
+                "warn",
+                f"Đã áp dụng Policy tĩnh (ưu tiên->{fast_branch}, thường/bulk->{slow_branch}) "
+                f"nhưng nhánh {down_str} đang DOWN — hãy bật Failover Watcher để tự chuyển dự phòng!",
+            )
+        elif down_targets:
+            down_str = ", ".join(down_targets)
+            self.log_event(
+                "warn",
+                f"Đã áp dụng Policy nhưng nhánh {down_str} đang DOWN (cả hai nhánh lõi đều mất liên kết).",
+            )
+        else:
+            self.log_event(
+                "ok",
+                f"Đã áp dụng Policy Routing (ưu tiên->{fast_branch}, thường/bulk->{slow_branch}; "
+                f"giữ {res['kept_unchanged']}, cập nhật {res['added_or_updated']} flow).",
+            )
         return res
 
     def clear_policy(self) -> dict[str, Any]:
