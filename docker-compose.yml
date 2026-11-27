@@ -15,7 +15,7 @@ services:
       - "127.0.0.1:8101:8101"   # Karaf CLI qua SSH
       - "127.0.0.1:6653:6653"   # OpenFlow 1.3
     environment:
-      # Mốc 2: giao diện + phát hiện topology + chuyển tiếp cơ bản (bổ sung 'acl' sau khi chốt mục 7)
+      # Các ứng dụng nền cốt lõi của ONOS: giao diện Web, OpenFlow, chuyển tiếp mặc định & Proxy ARP
       - ONOS_APPS=${ONOS_APPS:-drivers,openflow,gui2,fwd,proxyarp}
     healthcheck:
       test: ["CMD", "curl", "-sf", "-u", "onos:rocks", "http://localhost:8181/onos/v1/applications"]

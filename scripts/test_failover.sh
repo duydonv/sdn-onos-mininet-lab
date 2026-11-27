@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# test_failover.sh - Kiểm chứng tự động Mốc 6 (Failover liền mạch khi đang bật Policy Routing):
+# test_failover.sh - Kiểm chứng tự động Failover & Failback khi đang bật Policy Routing:
 #   1) Bật Policy Routing + Failover Watcher (chu kỳ poll 1.0s)
 #   2) Chạy ping liên tục h1 -> h3 (mỗi 0.5s): xác nhận RTT ~25ms qua s2
 #   3) Đánh sập link s1-s2 -> đo thời gian hội tụ & số gói rớt khi tự chuyển sang s3 (~165ms)
@@ -15,7 +15,7 @@ echo "== 1. Chờ ONOS sẵn sàng"
 ./scripts/wait_onos.sh 120
 
 echo
-echo "== 2. Dựng topology hình thoi 4S-4H & kiểm chứng Failover + Failback (Mốc 6)"
+echo "== 2. Dựng topology hình thoi 4S-4H & kiểm chứng Failover + Failback"
 docker compose exec -T mininet mn -c >/dev/null 2>&1 || true
 
 docker compose exec -T mininet python3 - <<'PY'
@@ -196,7 +196,7 @@ try:
     check(fo_conv_s is not None and fo_conv_s < 6.0, f"Thời gian hội tụ Failover hợp lý: {fo_conv_s}s (< 6s)", failures)
 
     now_str = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
-    report_md = f"""# Bảng số liệu đo đạc thực nghiệm — Tự chuyển dự phòng Failover (Mốc 6)
+    report_md = f"""# Bảng số liệu đo đạc thực nghiệm — Tự chuyển dự phòng Failover
 
 - **Thời điểm đo:** {now_str}
 - **Cấu hình:** Policy Routing (`priority=40000`) đang bật + `FailoverWatcher` poll ONOS `GET /onos/v1/links` chu kỳ **1.0 giây**, chiến lược **make-before-break**.
@@ -219,9 +219,9 @@ try:
 
     print("\n==================================================")
     if failures:
-        print(f"=> MỐC 6 (FAILOVER) CHƯA ĐẠT ({len(failures)} lỗi): {failures}", file=sys.stderr)
+        print(f"=> KIỂM CHỨNG FAILOVER: CHƯA ĐẠT ({len(failures)} lỗi): {failures}", file=sys.stderr)
         sys.exit(1)
-    print("=> MỐC 6 (TỰ CHUYỂN DỰ PHÒNG FAILOVER & FAILBACK) ĐẠT 100%!")
+    print("=> KIỂM CHỨNG TỰ CHUYỂN DỰ PHÒNG FAILOVER & FAILBACK: ĐẠT 100%!")
     print("==================================================")
 finally:
     watcher.stop()

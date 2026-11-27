@@ -99,8 +99,9 @@ echo "  python3     : $(python3 --version)"
 
 cat <<'EOF'
 
-Xong phần chuẩn bị máy thật. Bước tiếp theo (Mốc 1 - Full Docker):
-  1. Dựng container Mininet:  make up-mininet
-  2. Kiểm tra mốc 1:          ./scripts/check_env.sh | tee docs/env_check.txt
+Xong phần chuẩn bị máy thật. Các bước tiếp theo để khởi chạy lab:
+  1. Dựng ONOS + Mininet:     make up && make wait-onos
+  2. Kiểm tra môi trường:     make check
+  3. Chạy mạng hình thoi:     make topo
 (Nếu vừa được thêm vào nhóm docker/wireshark lần đầu: đăng xuất rồi đăng nhập lại, hoặc chạy 'newgrp docker'.)
 EOF

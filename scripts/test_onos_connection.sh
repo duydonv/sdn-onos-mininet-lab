@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# test_onos_connection.sh - Kiểm chứng mốc 2: ONOS GUI/REST + Mininet nối ONOS + phát hiện topology + pingall
+# test_onos_connection.sh - Kiểm chứng kết nối cơ bản: ONOS GUI/REST + Mininet nối ONOS + phát hiện topology + pingall
 set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -64,9 +64,9 @@ try:
     print(f"[Mininet ] pingAll loss    : {loss}%")
 
     if loss != 0.0 or len(devices) < 3 or len(links) < 4 or len(hosts) < 4:
-        print("[FAIL] Chưa đạt điều kiện mốc 2!", file=sys.stderr)
+        print("[FAIL] Chưa đạt điều kiện kết nối cơ bản ONOS - Mininet!", file=sys.stderr)
         sys.exit(1)
-    print("\n=> MỐC 2 (PHẦN KẾT NỐI & PHÁT HIỆN TOPOLOGY) ĐẠT!")
+    print("\n=> KIỂM CHỨNG KẾT NỐI ONOS & PHÁT HIỆN TOPOLOGY: ĐẠT!")
 finally:
     net.stop()
 PY

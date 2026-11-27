@@ -268,7 +268,7 @@ class PolicyEngine:
         # Mặc định chặn tại s1 nếu là địa chỉ ngoài bảng cố định
         return SWITCH_ID["s1"]
 
-    # ── Chặn / Gỡ chặn luồng (Mốc 4) ───────────────────────────────────────
+    # ── Chặn / Gỡ chặn luồng (Flow Blocking) ───────────────────────────────
 
     def list_blocks(self, *, flows: list[dict[str, Any]] | None = None) -> list[dict[str, Any]]:
         """Liệt kê tất cả luật chặn (appId=org.sdnlab.block) kèm bộ đếm gói tin bị DROP."""
@@ -409,7 +409,7 @@ class PolicyEngine:
         self.client.delete_flow(rule["device_id"], rule["flow_id"])
         return [rule]
 
-    # ── Định tuyến theo chính sách & Bằng chứng (Mốc 5) ────────────────────
+    # ── Định tuyến theo chính sách & Bằng chứng (Policy Routing) ───────────
 
     def _build_bidirectional_path_flows(
         self,
@@ -463,7 +463,7 @@ class PolicyEngine:
         """
         Áp dụng trọn bộ chính sách định tuyến (priority=40000, appId=org.sdnlab.policy).
         Sử dụng chiến lược make-before-break: cài flow mới trước rồi mới gỡ flow cũ không còn dùng
-        (hỗ trợ chuyển nhánh mượt cho chế độ Failover ở Mốc 6).
+        (hỗ trợ chuyển nhánh mượt khi tự động chuyển dự phòng Failover).
         """
         if fast_branch not in BRANCH_PORTS or slow_branch not in BRANCH_PORTS:
             raise ValueError("fast_branch và slow_branch phải là 's2' hoặc 's3'")
@@ -659,7 +659,7 @@ class PolicyEngine:
             "branches": branches,
         }
 
-    # ── Kiểm tra sức khỏe nhánh & Tự chuyển dự phòng (Mốc 6) ───────────────
+    # ── Kiểm tra sức khỏe nhánh & Tự chuyển dự phòng (Failover) ────────────
 
     def get_branch_health(
         self,

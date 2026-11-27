@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# test_blocking.sh - Kiểm chứng tự động Mốc 4: Chặn & gỡ chặn luồng chọn lọc (L3 & L4) qua app/sdnctl.py
+# test_blocking.sh - Kiểm chứng tự động Chặn & gỡ chặn luồng chọn lọc (L3 & L4) qua app/sdnctl.py
 set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -170,9 +170,9 @@ try:
 
     print("\n==================================================")
     if failures:
-        print(f"=> MỐC 4 CHƯA ĐẠT ({len(failures)} lỗi): {failures}", file=sys.stderr)
+        print(f"=> KIỂM CHỨNG CHẶN / GỠ CHẶN LUỒNG: CHƯA ĐẠT ({len(failures)} lỗi): {failures}", file=sys.stderr)
         sys.exit(1)
-    print("=> MỐC 4 (CHẶN / GỠ CHẶN LUỒNG L3 & L4) ĐẠT 100%!")
+    print("=> KIỂM CHỨNG CHẶN / GỠ CHẶN LUỒNG (L3 & L4): ĐẠT 100%!")
     print("==================================================")
 finally:
     try:

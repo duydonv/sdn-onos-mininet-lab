@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# check_env.sh - Kiểm tra mốc 1 (mô hình Full Docker: ONOS + Mininet trong Docker)
+# check_env.sh - Kiểm tra môi trường host & container Mininet/OVS (mô hình Full Docker)
 # Cách dùng:   ./scripts/check_env.sh
 # Lưu kết quả: ./scripts/check_env.sh | tee docs/env_check.txt
 set -uo pipefail
@@ -112,7 +112,7 @@ fi
 
 hdr "Tổng kết: $PASS OK, $FAIL FAIL"
 if [[ $FAIL -eq 0 ]]; then
-  echo "  => MỐC 1 HOÀN THÀNH"
+  echo "  => KIỂM TRA MÔI TRƯỜNG ĐẠT (SẴN SÀNG CHẠY LAB)"
 else
   echo "  => Chưa đạt, xem các dòng [FAIL] ở trên"
 fi

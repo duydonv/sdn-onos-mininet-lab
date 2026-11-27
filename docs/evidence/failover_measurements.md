@@ -1,4 +1,4 @@
-# Bảng số liệu đo đạc thực nghiệm — Tự chuyển dự phòng Failover (Mốc 6)
+# Bảng số liệu đo đạc thực nghiệm — Tự chuyển dự phòng Failover
 
 - **Thời điểm đo:** 2026-11-26 18:15:44
 - **Cấu hình:** Policy Routing (`priority=40000`) đang bật + `FailoverWatcher` poll ONOS `GET /onos/v1/links` chu kỳ **1.0 giây**, chiến lược **make-before-break**.
